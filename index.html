@@ -2,84 +2,86 @@
 <html lang="fr-CH">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width,initial-scale=1">
-  <title>Geneva Transit · Ligne 22</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#006961">
+  <title>Geneva Transit · Carte des bus</title>
   <link rel="stylesheet" href="styles.css">
+  <link rel="stylesheet" href="live.css">
   <script defer src="data/geneva.js"></script>
+  <script defer src="data/line1.js"></script>
   <script defer src="data/line10.js"></script>
+  <script defer src="data/line11.js"></script>
   <script defer src="data/line22.js"></script>
+  <script defer src="data/line25.js"></script>
   <script defer src="schedule.js"></script>
   <script defer src="realtime.js"></script>
+  <script defer src="journeys.js"></script>
   <script defer src="map.js"></script>
   <script defer src="line.js"></script>
 </head>
-<body>
-<div id="genevaTransitFlat">
-  <main class="window">
-    <div class="bar">
-      <div class="brand"><div class="brandmark" aria-hidden="true">G↗</div><div><h2>Geneva Transit</h2><div class="sub" id="lineTitle"></div></div></div>
-      <div class="simulation"><button class="control" id="feed" aria-pressed="true" aria-label="Prévisions en temps réel"><span class="dot"></span><span id="feedLabel">Prévisions…</span></button><a class="control" href="demo.html">Simulation</a></div>
-    </div>
-    <div class="toolbar">
-      <div class="routes">
-        <select id="line" aria-label="Choisir une ligne">
-          <option value="22">Ligne 22</option>
-          <option value="10">Ligne 10</option>
-        </select>
-        <div class="filters" role="group" aria-label="Sens de circulation">
-          <button class="filter" data-dir="both">Deux sens</button>
-          <button class="filter" data-dir="0"></button>
-          <button class="filter" data-dir="1"></button>
-        </div>
+<body class="live">
+<main id="genevaTransitFlat">
+  <section id="map" class="map geographic" tabindex="0" aria-label="Carte de Genève. Pincez pour zoomer ou utilisez les touches plus, moins et les flèches.">
+    <canvas aria-hidden="true"></canvas>
+    <div id="stations"></div>
+    <div id="buses"></div>
+    <div id="me" hidden aria-label="Votre position"></div>
+  </section>
+  <div id="dock">
+    <header class="card">
+      <div class="brand">
+        <div class="brandmark" aria-hidden="true">G↗</div>
+        <h1>Geneva Transit</h1>
+        <button id="info" aria-label="État du réseau et informations"><span class="dot"></span><span id="feedLabel">Horaires</span></button>
       </div>
-      <div class="tools">
-        <label class="sub" for="when">Heure de Genève</label>
-        <input id="when" type="datetime-local">
-        <button id="now" class="control">Maintenant</button>
+      <div id="searchbar">
+        <div class="lookup">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="m16 16 5 5"/></svg>
+          <input id="search" type="search" placeholder="Nom de l’arrêt" aria-label="Rechercher un arrêt" autocomplete="off">
+        </div>
+        <button id="trip"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="18" r="2.5"/><path d="M7.5 18h8a3 3 0 0 0 0-6h-8a3 3 0 0 1 0-6H20m-4-4 4 4-4 4"/></svg>Trajet</button>
       </div>
-    </div>
-    <div class="body">
-      <div class="map geographic" id="map" role="region" aria-label="Carte de Genève. Flèches pour déplacer, plus et moins pour zoomer." tabindex="0">
-        <canvas aria-hidden="true"></canvas>
-        <div id="stations"></div>
-        <div id="buses"></div>
-        <div class="maptop"><span class="dot"></span><strong id="count"></strong><span id="clock"></span></div>
-        <div class="zoom">
-          <button id="plus" aria-label="Zoom avant">+</button>
-          <button id="minus" aria-label="Zoom arrière">−</button>
-          <button id="fit" aria-label="Recentrer la ligne" title="Recentrer la ligne">⌖</button>
+      <nav id="lines" aria-label="Lignes affichées"></nav>
+      <div id="suggestions" hidden></div>
+    </header>
+    <section class="card panel" id="details" hidden aria-label="Détails">
+      <button class="close" aria-label="Fermer les détails">×</button>
+      <div id="selection"></div>
+      <div id="rows"></div>
+      <div id="note" class="sub"></div>
+    </section>
+    <section class="card panel" id="planner" hidden aria-label="Calculer un trajet">
+      <button class="close" aria-label="Fermer le trajet">×</button>
+      <h2>Mon trajet</h2>
+      <form id="journey">
+        <div class="pair">
+          <input aria-label="Départ" id="from" placeholder="Arrêt de départ" autocomplete="off" required>
+          <input aria-label="Arrivée" id="to" placeholder="Arrêt d’arrivée" autocomplete="off" required>
+          <button id="swap" type="button" aria-label="Inverser le départ et l’arrivée">⇅</button>
         </div>
-        <div class="scale" id="scale"></div>
-      </div>
-      <aside class="side timetable" aria-label="Détails de la ligne">
-        <div class="selectedrow"><div class="linebadge" id="badge"></div><div><strong id="title"></strong><div class="sub" id="direction"></div></div></div>
-        <div>
-          <div id="summary" class="next"></div>
-          <div id="forecast" class="sub"></div>
-        </div>
-        <div>
-          <label for="stop" class="sub">Consulter un arrêt</label>
-          <select id="stop"></select>
-        </div>
-        <div id="board">
-          <strong id="boardTitle"></strong>
-          <div id="rows"></div>
-        </div>
-        <div class="detail" id="note"></div>
-      </aside>
-    </div>
-    <div class="foot">
-      <span class="legend"><span class="vehicle-glyph bus" style="--vehicle-color:#087b7c;transform:scale(.65);margin:-4px" aria-hidden="true"><span class="vehicle-body"></span><span class="vehicle-feet"></span></span> Position estimée · sans GPS</span>
-      <span class="legend"><span class="station-key"></span> Arrêt</span>
-      <span class="legend" id="headingKey"><span aria-hidden="true">➤</span> Sens de circulation</span>
-      <span class="legend" id="approx"><span class="dash"></span> Tracé reconstitué</span>
-      <details><summary>Sources et limites</summary>
-        <p>Données <a href="https://sitg.ge.ch/ressources/fonds-de-plan">SITG</a> extraites le 24.12.2026. Plan recadré et restylé, <a href="https://sitg.ge.ch/jeudonnees/tpg-lignes">tracés TPG</a> assemblés et raccordés aux quais. Via Servette et depuis Jonction, les pointillés suivent les lignes 14 et 2 à titre indicatif.</p>
-        <p>Arrêts et horaires TPG extraits de <a href="https://data.opentransportdata.swiss/fr/dataset/timetable-2027-gtfs2020">opentransportdata.swiss</a> (GTFS du 19.12.2026, du 13.12.2026 au 11.12.2027). Les positions sont interpolées entre les arrêts, sans relevé GPS.</p>
-        <p>Prévisions et retards via <a href="https://transport.opendata.ch/docs.html#trip">transport.opendata.ch</a>. En mode « Maintenant », le bouton en haut permet de couper ou de réactiver les mises à jour. Les passages sans prévision utilisent l’horaire local. Une prévision peut changer sans que le bus ait fait demi-tour ou se soit arrêté.</p>
-      </details>
-    </div>
-  </main>
-</div>
+        <div id="options" hidden></div>
+        <button class="action">Partir maintenant</button>
+      </form>
+      <div id="results" aria-live="polite"></div>
+    </section>
+  </div>
+  <div id="controls">
+    <button id="locate" aria-label="Me localiser" title="Me localiser"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="7.5"/><path d="M12 1v3m0 16v3M1 12h3m16 0h3"/><circle cx="12" cy="12" r="2.5" fill="currentColor"/></svg></button>
+    <button id="fit" aria-label="Recentrer la carte" title="Recentrer la carte"><svg viewBox="0 0 24 24"><path d="M8 3H3v5m13-5h5v5M3 16v5h5m8 0h5v-5"/></svg></button>
+    <div id="zoom"><button id="plus" aria-label="Zoom avant">+</button><button id="minus" aria-label="Zoom arrière">−</button></div>
+  </div>
+  <div id="message" role="status" hidden></div>
+  <div id="caption"><span id="count"></span> · Positions estimées</div>
+  <dialog id="about" class="card">
+    <button class="close" aria-label="Fermer les informations">×</button>
+    <h2>À propos de la carte</h2>
+    <p id="coverage"></p>
+    <p>Les bus des lignes 1, 10, 11, 22 et 25 sont placés selon les prévisions de passage ou l’horaire, sans GPS embarqué. Les flèches indiquent le sens. Les pointillés signalent un parcours approximatif.</p>
+    <p>Les départs et trajets en ligne incluent aussi les autres lignes. Les horaires peuvent changer. Votre position reste sur votre appareil. La recherche transmet uniquement les identifiants des arrêts ou des courses.</p>
+    <p>Horaires <a href="https://data.opentransportdata.swiss/fr/dataset/timetable-2027-gtfs2020">opentransportdata.swiss</a> du 19.12.2026, prévisions et trajets via <a href="https://transport.opendata.ch/docs.html">transport.opendata.ch</a>. Données <a href="https://sitg.ge.ch/ressources/fonds-de-plan">SITG</a> du 24.12.2026, plan recadré et restylé, tracés TPG réassemblés.</p>
+    <button id="feed" class="action">Désactiver les prévisions</button>
+    <p><a href="demo.html">Ouvrir la simulation</a></p>
+  </dialog>
+</main>
 </body>
 </html>

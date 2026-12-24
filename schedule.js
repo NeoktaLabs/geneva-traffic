@@ -15,6 +15,7 @@ function createSchedule(route) {
   };
   const short = name => name==='Genève-Aéroport, Terminal' ? 'Aéroport' :
     name==='Genève-Sécheron, gare'?'Sécheron, gare':
+    name==='Genève-Eaux-Vives, gare'?'Eaux-Vives, gare':
     name==='Lancy-Bachet, gare'?'Lancy-Bachet, gare':
     name.replace(/^.*?, /,'').replace('gare Cornavin','Cornavin');
   const entries = Object.entries(trips);

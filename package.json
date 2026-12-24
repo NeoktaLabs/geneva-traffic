@@ -2,7 +2,7 @@
   "name": "geneva-transit",
   "private": true,
   "scripts": {
-    "data": "python3 scripts/extract.py 10 && python3 scripts/extract.py 22 && node scripts/import.mjs",
+    "data": "python3 scripts/extract.py && node scripts/import.mjs",
     "test": "node --test tests/*.test.mjs",
     "download": "sh scripts/download.sh",
     "build": "node scripts/build.mjs",

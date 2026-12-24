@@ -1,5 +1,5 @@
 // Prévisions par course. Les horaires d'origine restent immuables.
-function createRealtime(route,schedule) {
+function createRealtime(route,schedule,pool={running:0,retryAt:0}) {
   const refresh = 45000, expiration = 90000;
   const fields = ['arrival','departure'];
 
@@ -68,9 +68,9 @@ function createRealtime(route,schedule) {
 
   function create(request=fetch, clock=Date.now) {
     const cache = new Map();
-    let running=0, retryAt=0;
+
     async function load(run,entry) {
-      running++;
+      pool.running++;
       entry.pending=true;
       entry.next=clock()+refresh;
       const params=new URLSearchParams({id:run.id,date:run.serviceDate});
@@ -80,7 +80,7 @@ function createRealtime(route,schedule) {
         });
         if (response.status===429) {
           const wait=Number(response.headers.get('Retry-After'));
-          retryAt=clock()+Math.max(120,wait||0)*1000;
+          pool.retryAt=clock()+Math.max(120,wait||0)*1000;
         }
         if (!response.ok) throw Error('HTTP '+response.status);
         const update=decode(run,await response.json());
@@ -92,7 +92,7 @@ function createRealtime(route,schedule) {
         entry.error=true;
       } finally {
         entry.pending=false;
-        running--;
+        pool.running--;
       }
     }
     function read(runs,minute,station,canFetch=true) {
@@ -102,7 +102,8 @@ function createRealtime(route,schedule) {
       for (const [key,entry] of cache) {
         if (!entry.pending && now-entry.next>expiration) cache.delete(key);
       }
-      let loading=false,failed=now<retryAt;
+      let loading=false,failed=now<pool.retryAt;
+      const queue=[];
       const adjusted=runs.map(run=>{
         let entry=cache.get(run.key);
         const current=fresh(entry) ? apply(run,entry) : run;
@@ -112,14 +113,17 @@ function createRealtime(route,schedule) {
             entry={next:0};
             cache.set(run.key,entry);
           }
-          if (canFetch && now>=retryAt && !entry.pending && now>=entry.next && running<2) {
-            load(run,entry);
+          if (canFetch && now>=pool.retryAt && !entry.pending && now>=entry.next && pool.running<2) {
+            queue.push({run,entry,active:current.begin<=minute && current.finish>minute});
           }
           if (entry.pending || now>=entry.next) loading=true;
           if (entry.error) failed=true;
         }
         return current;
       });
+      // Priorité aux bus en circulation, puis aux données les plus anciennes.
+      queue.sort((a,b)=>Number(b.active)-Number(a.active) || a.entry.next-b.entry.next);
+      for(const {run,entry} of queue.slice(0,2-pool.running)) load(run,entry);
       return {runs:adjusted,loading,failed};
     }
     return {read};

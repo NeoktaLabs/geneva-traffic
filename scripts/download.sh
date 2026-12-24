@@ -13,8 +13,14 @@ get 'https://data.opentransportdata.swiss/dataset/10155d9d-5625-43a4-988c-88a69b
 get 'https://extract.sitg.ge.ch/files/TPG_LIGNES-geojson.zip' lines.zip
 plan='https://app2.ge.ch/tergeoservices/rest/services/Hosted/PLAN_SITG_EPSG2056/VectorTileServer'
 get "$plan?f=json" plan.json
-for y in 18 19 20 21; do
-  for x in 14 15 16 17 18 19; do
+for y in 17 18 19 20 21 22; do
+  for x in 14 15 16 17 18 19 20; do
     get "$plan/tile/6/$y/$x.pbf" "$y-$x.pbf"
+  done
+done
+# Plan régional simplifié, y compris les terminus en périphérie.
+for y in 3 4 5 6; do
+  for x in 2 3 4 5; do
+    get "$plan/tile/4/$y/$x.pbf" "overview-$y-$x.pbf"
   done
 done

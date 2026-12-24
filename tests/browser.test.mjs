@@ -23,55 +23,42 @@ for (const width of [1250,390,320]) {
     const text=selector=>page.locator(selector).innerText();
     const fits=()=>page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth);
     await page.clock.setFixedTime(new Date('2026-12-24T08:41:20Z'));
-    await page.goto(pathToFileURL('index.html').href+'?ligne=10');
-    assert.equal(await text('#clock'),'09:41:20');
-    assert.equal(await count('.station'),16);
-    assert.equal(await count('.marker'),2);
+    await page.goto(pathToFileURL('index.html').href);
     assert.ok(await fits());
-    const colors=await page.locator('canvas').evaluate(canvas=>{
-      const {width,height}=canvas;
-      const pixels=canvas.getContext('2d').getImageData(0,0,width,height).data;
-      const counts={};
-      for(let i=0;i<pixels.length;i+=40){
-        const key=pixels.slice(i,i+4).join(',');
-        counts[key]=(counts[key]||0)+1;
-      }
-      return counts;
-    });
-    assert.ok(colors[dark?'29,70,92,255':'198,227,238,255']>50);
-    assert.ok(!colors['0,0,0,255']);
-    const marker=page.locator('.marker:not(.selected)').first();
-    await marker.click();
-    assert.equal(await count('.marker.selected'),1);
-    assert.equal(await page.locator('.marker.selected').evaluate(b=>getComputedStyle(b).borderWidth),'0px');
-    await page.locator('#stop').selectOption('Genève, Servette');
-    assert.equal(await text('#title'),'Servette');
-    assert.equal(await count('#rows>div'),4);
-    const before=await text('#scale');
-    await page.click('#plus');
-    await page.click('#plus');
-    assert.notEqual(await text('#scale'),before);
-    await page.click('#fit');
-    assert.equal(await text('#scale'),before);
-    await page.click('[data-dir="1"]');
-    // Deux quais au Terminal selon la course, mais 19 noms d'arrêt.
-    assert.equal(await count('.station'),20);
-    assert.equal(await page.locator('.station').evaluateAll(nodes=>new Set(nodes.map(b=>b.title)).size),19);
-    await page.locator('#stop').selectOption('Genève, Jonction');
-    assert.equal(await text('#title'),'Jonction');
-    assert.equal(await count('.station[title="Genève, Jonction"]'),1);
-    await page.click('#fit');
-    assert.equal(await count('.station[title="Genève, Servette"]'),0);
-    await page.locator('.station[title="Genève, Charmilles"]').click();
-    assert.equal(await text('#title'),'Charmilles');
-    await page.fill('#when','2026-12-24T03:20');
-    assert.equal(await count('.marker'),0);
-    await page.fill('#when','2026-12-24T01:00');
-    assert.equal(await count('.marker'),1);
-    await page.fill('#when','2028-01-01T12:00');
-    assert.match(await text('#summary'),/hors période/);
-    await page.click('#now');
-    assert.equal(await text('#clock'),'09:41:20');
+    assert.equal(await text('#feedLabel'),'Hors ligne');
+    assert.equal(await count('.station'),870);
+    assert.equal(await count('#lines button'),6);
+    for (const n of ['1','10','11','22','25']) {
+      await page.click('#lines [data-line="'+n+'"]');
+      const buses=page.locator('.marker');
+      assert.ok(await buses.count()>0);
+      assert.ok(await buses.evaluateAll((bs,line)=>bs.every(b=>{
+        const arrow=getComputedStyle(b.querySelector('.bearing'));
+        return b.dataset.line===line && getComputedStyle(b).borderWidth==='0px' &&
+          arrow.transform!=='none' && arrow.clipPath!=='none';
+      }),n));
+    }
+    await page.click('#lines [data-line="22"]');
+    await page.locator('.marker:visible').first().click();
+    assert.match(await text('#selection'),/Bus 22/);
+    assert.ok(await count('#rows .board-row')>0);
+    await page.click('#details .close');
+    await page.fill('#search','bouchet');
+    await page.locator('#suggestions button').first().click();
+    assert.equal(await text('#selection h2'),'Bouchet');
+    assert.match(await text('#rows'),/Rondeau/);
+    assert.match(await text('#rows'),/Jardin Botanique/);
+    await page.getByText('Partir d’ici').click();
+    assert.equal(await page.inputValue('#from'),'Vernier, Bouchet');
+    await page.fill('#to','cornavin');
+    await page.press('#to','Enter');
+    await page.click('#journey .action');
+    assert.match(await text('#results'),/Bus 10/);
+    await page.click('#swap');
+    assert.equal(await page.inputValue('#from'),'Genève, gare Cornavin');
+    assert.equal(await text('#results'),'');
+    await page.click('#planner .close');
+    await page.click('#info');
     await page.click('a[href="demo.html"]');
     assert.ok(await fits());
     assert.equal(await count('.marker:visible'),8);
@@ -98,89 +85,106 @@ for (const width of [1250,390,320]) {
   });
 }
 
-test('Prévisions dans la carte et le tableau, coupure, réactivation et consultation fixe',async t=>{
-  const page=await browser.newPage({viewport:{width:360,height:840},timezoneId:'America/New_York'});
+test('Ligne 22 en lien direct, deux sens et zoom à deux doigts',async t=>{
+  const page=await browser.newPage({offline:true,viewport:{width:390,height:844},isMobile:true,hasTouch:true,
+    permissions:['geolocation'],geolocation:{latitude:46.2164,longitude:6.11808}});
   t.after(()=>page.close());
+  page.setDefaultTimeout(4000);
+  await page.clock.setFixedTime(new Date('2026-12-24T09:38:20Z'));
+  await page.goto(pathToFileURL('index.html').href+'?ligne=22');
+  await page.waitForSelector('#me');
+  for(const dir of [0,1]) assert.equal(await page.locator('.marker[data-direction="'+dir+'"]').count(),3);
+  const point=()=>page.locator('#me').evaluate(el=>[parseFloat(el.style.left),parseFloat(el.style.top)]);
+  const [x,y]=await point();
+  assert.ok(Math.abs(x-195)<2 && y>450 && y<550);
+  await page.tap('#search');
+  assert.match(await page.locator('#suggestions button').first().innerText(),/Bouchet.*\d+ m/s);
+  await page.tap('#locate');
+  const client=await page.context().newCDPSession(page);
+  const gesture=(type,xs)=>client.send('Input.dispatchTouchEvent',{type,touchPoints:xs.map((x,i)=>({x,y:415,id:i+1}))});
+  await gesture('touchStart',[140,250]);
+  await gesture('touchMove',[85,305]);
+  await gesture('touchEnd',[]);
+  await page.waitForFunction(y=>parseFloat(document.getElementById('me').style.top)>y+30,y);
+  const [px,py]=await point();
+  assert.ok(Math.abs(px-x)<2 && Math.abs(py-415-2*(y-415))<3);
+  assert.ok(await page.isHidden('#details'));
+  await page.tap('#locate');
+  assert.deepEqual(await point(),[x,y]);
+});
+
+test('Prévisions, départs du réseau et correspondances, sans transmission de la position',async t=>{
+  const page=await browser.newPage({viewport:{width:1200,height:840},timezoneId:'America/New_York',
+    permissions:['geolocation'],geolocation:{latitude:46.2164,longitude:6.11808}});
+  t.after(()=>page.close());
+  page.setDefaultTimeout(5500);
   const errors=[],requests=[];
   page.on('pageerror',e=>errors.push(e.message));
   await page.route(/^https:/,route=>{
     const url=new URL(route.request().url());
     requests.push(url);
     const headers={'Access-Control-Allow-Origin':'*'};
-    if (url.searchParams.get('id')==='.ojp-92-10-H.1.TA.869.j27') {
+    if(url.searchParams.get('id')==='.ojp-92-10-H.1.TA.869.j27')
       return route.fulfill({path:'tests/fixtures/trip-869.json',headers});
-    }
+    const departure='2026-12-24T10:30:00+0100';
+    if(url.pathname==='/v1/stationboard') return route.fulfill({headers,json:{
+      station:{id:'8592791'},stationboard:[{number:'14',to:'Bernex, Vailly',stop:{departure,delay:2,platform:'A'}}]
+    }});
+    if(url.pathname==='/v1/connections') return route.fulfill({headers,json:{connections:[{
+      from:{departure},to:{arrival:'2026-12-24T10:42:00+0100'},sections:[
+        {journey:{number:'14',category:'T',to:'Bernex, Vailly'},arrival:{station:{name:'Genève, Servette'}}},
+        {walk:{duration:120},arrival:{station:{name:'Genève, Servette'}}},
+        {journey:{number:'10',category:'B',to:'Genève, Rive'},arrival:{station:{name:'Genève, gare Cornavin'}}}
+      ]
+    }]}});
     return route.fulfill({json:{trips:[]},headers});
   });
   await page.clock.setFixedTime(new Date('2026-12-24T09:28:30Z'));
   await page.goto(pathToFileURL('index.html').href+'?ligne=10');
-  await page.click('[data-dir="1"]');
-  const marker=page.locator('.marker[title*="Franchises à 10:29"]');
-  await marker.click({timeout:5500});
-  assert.match(await page.innerText('#summary'),/10:29/);
-  assert.equal(await page.innerText('#forecast'),'+3 min · horaire 10:26');
-  assert.equal(await page.innerText('#feedLabel'),'Prévisions partielles');
-  const corrected=await marker.evaluate(b=>b.style.left);
+  await page.waitForSelector('#me');
+  await page.click('#fit');
+  await page.locator('.marker[title*="Franchises à 10:29"]').click();
+  assert.match(await page.innerText('#rows'),/\+3 min/);
+  assert.equal(await page.innerText('#feedLabel'),'Direct partiel');
+  await page.click('#info');
   await page.click('#feed');
-  assert.equal(await page.innerText('#forecast'),'Horaire théorique');
-  assert.notEqual(await page.locator('.marker.selected').evaluate(b=>b.style.left),corrected);
+  assert.match(await page.innerText('#note'),/théorique/);
+  await page.click('#info');
   await page.click('#feed');
-  assert.equal(await marker.evaluate(b=>b.style.left),corrected);
-  await page.locator('#stop').selectOption('Vernier, Bouchet');
-  assert.match(await page.innerText('#summary'),/10:31/);
-  assert.equal(await page.innerText('#forecast'),'+3 min · horaire 10:28');
+  assert.match(await page.innerText('#rows'),/\+3 min/);
+  await page.fill('#search','Bouchet');
+  await page.press('#search','Enter');
+  await page.waitForSelector('#rows :text("Vailly")');
+  assert.match(await page.innerText('#rows'),/14.*10:32.*\+2 min/s);
+  await page.getByText('Partir d’ici').click();
+  await page.fill('#to','Cornavin');
+  await page.press('#to','Enter');
+  await page.click('#journey .action');
+  await page.waitForSelector('.option');
+  assert.match(await page.innerText('#results'),/12 min.*Tram 14.*À pied.*2 min.*Bus 10/s);
   await page.context().setOffline(true);
   await page.waitForFunction(()=>document.getElementById('feedLabel').textContent==='Hors ligne');
-  assert.equal(await page.innerText('#forecast'),'Horaire théorique');
-  await page.context().setOffline(false);
-  await page.waitForFunction(()=>document.getElementById('forecast').textContent.includes('+3 min'));
-  await page.fill('#when','2026-12-24T10:28');
-  assert.ok(await page.isDisabled('#feed'));
-  assert.equal(await page.innerText('#forecast'),'Horaire théorique');
-  assert.match(await page.innerText('#summary'),/10:28/);
-  assert.ok(requests.every(url=>url.origin==='https://transport.opendata.ch' && url.pathname==='/v1/trip'));
+  assert.ok(requests.every(url=>url.origin==='https://transport.opendata.ch' &&
+    ['/v1/trip','/v1/stationboard','/v1/connections'].includes(url.pathname) && !/46\.216|6\.118/.test(url.href)));
   assert.equal(requests.filter(u=>u.searchParams.get('id')==='.ojp-92-10-H.1.TA.869.j27').length,1);
   assert.deepEqual(errors,[]);
 });
 
-for(const width of [1250,390,320]) {
-  test('Ligne 22 · flèches, sélection, filtres et changement de ligne à '+width+' px',async t=>{
-    const page=await browser.newPage({offline:true,viewport:{width,height:860},colorScheme:width===390?'dark':'light'});
-    t.after(()=>page.close());
-    page.setDefaultTimeout(4000);
-    const errors=[];
-    page.on('pageerror',e=>errors.push(e.message));
-    await page.clock.setFixedTime(new Date('2026-12-24T09:38:20Z'));
-    await page.goto(pathToFileURL('index.html').href);
-    const count=selector=>page.locator(selector).count();
-    assert.equal(await page.inputValue('#line'),'22');
-    assert.equal(await page.getAttribute('[data-dir="both"]','aria-pressed'),'true');
-    assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
-    assert.equal(await count('.marker:visible'),6);
-    for (const dir of [0,1]) {
-      const group=page.locator('.marker[data-direction="'+dir+'"]');
-      assert.equal(await group.count(),3);
-      assert.equal(await group.first().innerText(),'22');
-      assert.ok(await group.evaluateAll(bs=>bs.every(b=>{
-        const arrow=getComputedStyle(b.querySelector('.bearing'));
-        return getComputedStyle(b).borderWidth==='0px' && arrow.transform!=='none' && arrow.clipPath!=='none';
-      })));
-      await group.first().click();
-      assert.match(await page.innerText('#direction'),dir===0?/Rondeau/:/Jardin Botanique/);
-    }
-    await page.selectOption('#stop','Vernier, Bouchet');
-    assert.ok(await count('#rows [data-direction="0"]')>0 && await count('#rows [data-direction="1"]')>0);
-    for (const dir of [1,0]) {
-      await page.click('[data-dir="'+dir+'"]');
-      assert.equal(await count('.marker'),3);
-      assert.equal(await count('.marker[data-direction="'+dir+'"]'),3);
-      assert.equal(await count('#rows [data-direction]'),0);
-    }
-    await page.click('[data-dir="both"]');
-    assert.equal(await count('.marker'),6);
-    await page.selectOption('#line','10');
-    await page.waitForSelector('#lineTitle:has-text("Rive")');
-    assert.equal(await page.inputValue('#line'),'10');
-    assert.deepEqual(errors,[]);
-  });
-}
+test('Localisation refusée, recherche et accès à un arrêt en périphérie',async t=>{
+  const page=await browser.newPage({offline:true,viewport:{width:320,height:640},permissions:[]});
+  t.after(()=>page.close());
+  page.setDefaultTimeout(4000);
+  await page.goto(pathToFileURL('index.html').href);
+  await page.click('#locate');
+  await page.waitForSelector('#message');
+  assert.match(await page.innerText('#message'),/Autorisez la localisation/);
+  assert.equal(await page.isVisible('#me'),false);
+  await page.fill('#search','Chancy, douane');
+  await page.press('#search','Enter');
+  assert.match(await page.innerText('#selection'),/Chancy/);
+  const stop=page.locator('.station[aria-pressed=true]');
+  assert.equal(await stop.getAttribute('title'),'Chancy, douane');
+  await page.click('#details .close');
+  await stop.click();
+  assert.ok(await page.isVisible('#details'));
+});

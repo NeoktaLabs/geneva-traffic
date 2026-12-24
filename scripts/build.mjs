@@ -7,8 +7,8 @@ const root=fileURLToPath(new URL('../',import.meta.url));
 const output=join(root,'dist');
 const tmp=mkdtempSync(join(root,'.build-'));
 const assets=[
-  'index.html','demo.html','styles.css','app.js','line.js','map.js','schedule.js','realtime.js',
-  'data/geneva.js','data/line10.js','data/line22.js'
+  'index.html','demo.html','styles.css','live.css','journeys.js','app.js','line.js','map.js','schedule.js','realtime.js',
+  'data/geneva.js',...[1,10,11,22,25].map(n=>'data/line'+n+'.js')
 ];
 try {
   mkdirSync(join(tmp,'data'));

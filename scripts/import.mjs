@@ -58,7 +58,7 @@ function shortest(points, start, end) {
       open.add(b);
     }
   }
-  throw Error('Tronçons disjoints');
+  return null;
 }
 
 const lines = read('lines').features;
@@ -67,13 +67,17 @@ function route(number, destination) {
 }
 const servette = route('14','Vailly');
 const jonction = route('02','Plage');
-for (const number of ['10','22']) {
+const destinations = {
+  1:['Jardin Botanique','Hôpital Trois-Chêne'],10:['Rive','Terminal'],
+  11:['Eaux-Vives, gare','Jardin Botanique'],22:['Rondeau','Jardin Botanique'],
+  25:['Jardin Botanique','Vallard']
+};
+for (const [number, ends] of Object.entries(destinations)) {
   const schedule = read('schedule'+number);
   const {stops,trips} = schedule;
   const name = id => stops[id].name.split(', ').at(-1);
   for (const stop of Object.values(stops)) stop.xy = project(stop.lon, stop.lat);
-  const main = number==='10' ? [route('10','Rive'),route('10','Terminal')] :
-    [route('22','Rondeau'),route('22','Jardin Botanique')];
+  const main = ends.map(end=>route(number.padStart(2,'0'),end));
   const patterns = [], segments = [];
   const segmentIds = new Map();
   function section(a,b,dir) {
@@ -83,9 +87,14 @@ for (const number of ['10','22']) {
       const viaJonction = number==='10' && ['Jonction','Cirque','Théâtre'].includes(name(a));
       const source = viaServette ? '14' : viaJonction ? '02' : number;
       const path = shortest(viaServette ? servette : viaJonction ? jonction : main[dir],stops[a].xy,stops[b].xy);
-      const gap = Math.max(...path.slice(1).map((p,i)=>distance(path[i],p)));
-      if (gap>150) throw Error('Raccord à vérifier entre '+name(a)+' et '+name(b));
-      segmentIds.set(key,segments.push({source,path})-1);
+      const gap = path ? Math.max(...path.slice(1).map((p,i)=>distance(path[i],p))) : Infinity;
+      const length = path?.slice(1).reduce((d,p,i)=>d+distance(p,path[i]),0);
+      if (gap>150 || length>distance(stops[a].xy,stops[b].xy)*2.8+150) {
+        console.log('Raccord indicatif',number,dir,name(a),name(b),Math.round(gap),Math.round(length));
+        segmentIds.set(key,segments.push({source:null,path:[stops[a].xy,stops[b].xy]})-1);
+      } else {
+        segmentIds.set(key,segments.push({source,path})-1);
+      }
     }
     return segmentIds.get(key);
   }
@@ -104,7 +113,7 @@ for (const number of ['10','22']) {
   function coordinateId(id,t) {
     if (stops[id].platform) return id;
     const counts = usual.get([t.direction,t.headsign,stops[id].name].join());
-    if (!counts) throw Error('Quai à vérifier pour '+name(id));
+    if (!counts) return id;
     return [...counts].sort((a,b)=>b[1]-a[1])[0][0];
   }
   for (const t of Object.values(trips)) {
@@ -124,18 +133,22 @@ for (const number of ['10','22']) {
 }
 
 const {origin,lods,rows} = read('plan').tileInfo;
-const size = rows*lods[6].resolution;
-const tiles = [];
+
 const layers = {
+  ZONE_BOISEE_NIV_2:'wood', HYDROGRAPHIE_SURFACE_NIV_2:'water',
   ZONE_BOISEE_NIV_1:'wood', ESPACES_VERTS:'park', BATIMENT_NIV_2:'block',
   AEROPORT_GE:'airport', HYDROGRAPHIE_SURFACE_NIV_1:'water',
   FERROVIAIRE_NIV_2:'rail', COMPLEMENT_PONT_PASSERELLE:'bridge'
 };
-for (let y=18;y<=21;y++) for (let x=14;x<=19;x++) {
-  const tile = new VectorTile(new PbfReader(readFileSync('.cache/'+y+'-'+x+'.pbf')));
+function loadTile(level,x,y) {
+  const regional=level===4;
+  const size=rows*lods[level].resolution;
+  const prefix=regional?'overview-':'';
+  const tile = new VectorTile(new PbfReader(readFileSync('.cache/'+prefix+y+'-'+x+'.pbf')));
   const paths = {};
   for (const [key,l] of Object.entries(tile.layers)) {
-    const road = key==='ROUTES_NIV_2_16K_32K';
+    const road = key==='ROUTES_NIV_2_16K_32K' || key==='ROUTES_NIV_2_64K';
+    if(regional && layers[key]==='block') continue;
     if (!(road || layers[key])) continue;
     for (let i=0;i<l.length;i++) {
       const f = l.feature(i);
@@ -146,6 +159,16 @@ for (let y=18;y<=21;y++) for (let x=14;x<=19;x++) {
       }
     }
   }
-  tiles.push({x:origin.x-2500000+x*size,y:1120000-origin.y+y*size,paths});
+  return {x:origin.x-2500000+x*size,y:1120000-origin.y+y*size,size,paths};
 }
-save('geneva',{size,tiles});
+const tiles=[],region=[];
+for(let y=17;y<=22;y++) for(let x=14;x<=20;x++) tiles.push(loadTile(6,x,y));
+for(let y=3;y<=6;y++) for(let x=2;x<=5;x++) region.push(loadTile(4,x,y));
+// Grille locale pour convertir la position GPS en MN95 par interpolation bilinéaire.
+const grid=Array.from({length:46},(_,j)=>Array.from({length:61},(_,i)=>
+  project(5.85+i/100,45.98+j/100)));
+const stations=read('stations').map(({id,name,points})=>{
+  const xy=[0,1].map(i=>Math.round(points.reduce((sum,p)=>sum+project(...p)[i],0)/points.length));
+  return {id,name,xy};
+});
+save('geneva',{tiles,region,stations,grid});

@@ -1,10 +1,11 @@
 // Plan local en mètres MN95. Les pictogrammes HTML gardent leur taille au zoom.
-function createMap(root, selectStop, route, schedule) {
+function createMap(root, selectStop, short) {
   const canvas = root.querySelector('canvas'), ctx = canvas.getContext('2d');
-  const tiles = geneva.tiles.map(tile => ({...tile, paths:Object.fromEntries(
+  const tiles = [...geneva.region,...geneva.tiles].map(tile => ({...tile, paths:Object.fromEntries(
     Object.entries(tile.paths).map(([key,d])=>[key,new Path2D(d)])
   )}));
-  const first = tiles[0], last = tiles.at(-1), size = geneva.size;
+  const first=geneva.region[0],last=geneva.region.at(-1),size=last.size;
+  const start=geneva.tiles[0],end=geneva.tiles.at(-1);
   const districts = [
     ['LE GRAND-SACONNEX',-1260,-550],['AVANCHETS',-3250,390],
     ['CHÂTELAINE',-2850,1450],['LES DÉLICES',-770,2010],
@@ -14,7 +15,28 @@ function createMap(root, selectStop, route, schedule) {
     ['VERNIER',-4530,1550],['CHAMPEL',1480,3660],['LES ACACIAS',-750,3730],
     ['Lac Léman',1440,1340],['Rhône',-1970,2180]
   ];
-  let width,height,cx,cy,scale,base,links=[],selected='',stations=[],vehicles=[];
+  let width,height,cx,cy,scale,base,links=[],selected='',stations=[],vehicles=[],position=null;
+  let zoomLimit=1,dirty=false,autoCenter=true;
+  const $=id=>document.getElementById(id);
+  const mobile=()=>innerWidth<=760;
+  const me=$('me');
+  function viewport() {
+    const card=document.querySelector('header').getBoundingClientRect();
+    const panel=document.querySelector('.panel:not([hidden])');
+    const bottom=mobile() && panel?panel.getBoundingClientRect().height:0;
+    const left=mobile()?0:card.right+10, top=mobile()?card.bottom:0;
+    return {x:(width+left)/2,y:(height+top-bottom)/2,w:width-left,h:height-top-bottom};
+  }
+  function center(xy) {
+    const v=viewport();
+    cx=xy[0]-(v.x-width/2)/scale;
+    cy=xy[1]-(v.y-height/2)/scale;
+  }
+  function requestDraw() {
+    if (dirty) return;
+    dirty=true;
+    requestAnimationFrame(()=>{dirty=false;draw()});
+  }
   const screen = ([x,y])=>[(x-cx)*scale+width/2,(y-cy)*scale+height/2];
   const clamp = (n,a,b)=>Math.max(a,Math.min(b,n));
   function place(element,xy) {
@@ -31,8 +53,8 @@ function createMap(root, selectStop, route, schedule) {
   }
   function draw() {
     const dx = width/(2*scale), dy = height/(2*scale);
-    cx = clamp(cx,first.x+dx,last.x+size-dx);
-    cy = clamp(cy,first.y+dy,last.y+size-dy);
+    cx=clamp(cx,first.x+dx,last.x+size-dx);
+    cy=clamp(cy,first.y+dy,last.y+size-dy);
     // Résoudre light-dark() via une propriété CSS typée avant le dessin dans le canvas.
     const color = key=>palette[key];
     ctx.setTransform(canvas.width/width,0,0,canvas.height/height,0,0);
@@ -42,9 +64,20 @@ function createMap(root, selectStop, route, schedule) {
     ctx.scale(scale,scale);
     ctx.translate(-cx,-cy);
     ctx.lineJoin = ctx.lineCap = 'round';
-    for (const {x,y,paths} of tiles) {
+    for (const {x,y,paths,size} of tiles) {
       if (x>cx+dx || y>cy+dy || x+size<cx-dx || y+size<cy-dy) continue;
       ctx.save();
+      if (size>start.size) {
+        if(cx-dx>=start.x && cy-dy>=start.y && cx+dx<=end.x+start.size && cy+dy<=end.y+start.size) {
+          ctx.restore();
+          continue;
+        }
+        // Réserver le centre au plan urbain détaillé.
+        ctx.beginPath();
+        ctx.rect(first.x,first.y,last.x+size-first.x,last.y+size-first.y);
+        ctx.rect(start.x,start.y,end.x+start.size-start.x,end.y+start.size-start.y);
+        ctx.clip('evenodd');
+      }
       ctx.translate(x,y);
       ctx.beginPath();
       ctx.rect(-0.5,-0.5,size+1,size+1);
@@ -62,29 +95,26 @@ function createMap(root, selectStop, route, schedule) {
       }
       ctx.restore();
     }
-    for (const id of links) {
-      const {path,source} = route.segments[id];
+    for (const {path,approx,color} of links) {
       ctx.beginPath();
       for (const p of path) ctx.lineTo(...p);
-      ctx.setLineDash(source===route.number?[]:[5/scale,6/scale]);
-      ctx.lineWidth=4/scale;
-      ctx.strokeStyle=color('route');
+      ctx.setLineDash(approx?[5/scale,6/scale]:[]);
+      ctx.lineWidth=(scale>.16?4:3)/scale;
+      ctx.strokeStyle=color;
+      ctx.globalAlpha=.72;
       ctx.stroke();
     }
     ctx.restore();
     drawLabels(color);
     placeVehicles();
-    const metres = [1000,500,200,100,50,20].find(n=>n*scale<=108);
-    const ruler = root.querySelector('#scale');
-    ruler.textContent = metres===1000?'1 km':metres+' m';
-    ruler.style.width = metres*scale+'px';
-    root.querySelector('#plus').disabled = scale>=base*5;
-    root.querySelector('#minus').disabled = scale<=base;
+    if(position) place(me,position);
+    $('plus').disabled=scale>=zoomLimit;
+    $('minus').disabled=scale<=base;
   }
   function placeVehicles() {
     // Écarter légèrement les bus qui se croisent pour garder chaque bouton accessible.
     const positions=vehicles.map(v=>screen(v.xy));
-    for (let i=0;i<positions.length;i++) {
+    for (let pass=0;pass<4;pass++) for (let i=0;i<positions.length;i++) {
       for (let j=0;j<i;j++) {
         const a=positions[i], b=positions[j];
         if (Math.abs(a[1]-b[1])>=37 || Math.abs(a[0]-b[0])>=31) continue;
@@ -101,14 +131,20 @@ function createMap(root, selectStop, route, schedule) {
     });
   }
   function drawLabels(color) {
-    const occupied = [[0,0,215,53],[width-55,0,width,135],[0,height-50,125,height]];
+    const header=document.querySelector('header').getBoundingClientRect();
+    const occupied = [[header.left,header.top,header.right,header.bottom]];
+    for(const v of vehicles) {
+      const [x,y]=screen(v.xy);
+      occupied.push([x-15,y-18,x+15,y+26]);
+    }
     const visible = [];
     for (const s of stations) {
+      const [x,y]=screen(s.xy);
+      const show=selected===s.name || s.main || scale>.25;
+      const hidden = !show || x<0 || y<0 || x>width || y>height;
+      if(s.button.hidden!==hidden) s.button.hidden=hidden;
+      if(hidden) continue;
       place(s.button,s.xy);
-      const [x,y] = screen(s.xy);
-      s.button.hidden = x<0 || y<0 || x>width || y>height ||
-        visible.some(other=>other.name===s.name && Math.hypot(other.x-x,other.y-y)<13);
-      if (s.button.hidden) continue;
       s.button.setAttribute('aria-pressed',String(selected===s.name));
       occupied.push([x-7,y-7,x+7,y+7]);
       visible.push({...s,x,y});
@@ -133,108 +169,167 @@ function createMap(root, selectStop, route, schedule) {
         break;
       }
     }
-    const priority = route.number==='22' ?
-      [selected,'Carouge GE, Rondeau','Genève, Jardin Botanique','Genève, Nations',
-        'Grand-Lancy, Palettes','Vernier, Bouchet','Vernier, Châtelaine','Petit-Lancy, Les Esserts',
-        'Genève, OMS-BIT','Lancy-Bachet, gare'] : [selected,'Genève-Aéroport, Terminal','Genève, Rive','Genève, gare Cornavin','Genève, Bel-Air','Vernier, Bouchet','Genève, Servette','Genève, Charmilles'];
-    const rank = s => priority.includes(s.name)?priority.indexOf(s.name):10;
+    const priority = [selected,'Genève, gare Cornavin','Genève, Bel-Air','Genève, Jardin Botanique',
+      'Genève-Aéroport, Terminal','Carouge GE, Rondeau','Genève, Rive','Genève-Eaux-Vives, gare',
+      'Thônex, Hôpital Trois-Chêne','Thônex, Vallard','Vernier, Bouchet','Genève, Nations','Grand-Lancy, Palettes',
+      'Genève, Hôpital','Genève, Servette','Genève, Plainpalais','Genève, Jonction','Genève, Charmilles'];
+    const rank = s => priority.includes(s.name)?priority.indexOf(s.name):s.main?30:40;
     const labelled=new Set();
     for (const s of visible.sort((a,b)=>rank(a)-rank(b))) {
       if (labelled.has(s.name)) continue;
-      if (rank(s)<10 || scale/base>=1.45 || width>720) {
-        label(schedule.short(s.name),s.x,s.y,'stop');
+      if (rank(s)<30 || scale>.13) {
+        label(short(s.name),s.x,s.y,'stop');
         labelled.add(s.name);
       }
     }
     for (const [text,x,y] of districts) label(text,...screen([x,y]),text.includes('é') || text==='Rhône'?'water':'district');
   }
-  function setRoute(patterns) {
-    links = [...new Set(patterns.flatMap(p=>p.links))];
-    root.querySelector('#stations').replaceChildren();
-    stations = [];
-    for (const id of new Set(patterns.flatMap(p=>p.coords))) {
-      const {name,xy} = route.stops[id];
-      const button=document.createElement('button');
-      button.className='station';
-      button.title=name;
-      button.setAttribute('aria-label','Arrêt '+name);
-      button.onclick=()=>selectStop(name);
-      root.querySelector('#stations').append(button);
-      stations.push({button,name,xy});
+  const stationLayer=$('stations');
+  stations=geneva.stations.map(stop=>{
+    const button=document.createElement('button');
+    button.title=stop.name;
+    button.className='station';
+    button.setAttribute('aria-label','Arrêt '+stop.name);
+    button.onclick=()=>selectStop(stop);
+    stationLayer.append(button);
+    return {...stop,button};
+  });
+
+  let bounds;
+  function setRoutes(routes) {
+    const colors=new Map();
+    links=[];
+    for (const route of routes) {
+      const paths=new Set();
+      for (const pattern of route.patterns) {
+        // Inclure les deux branches régulières de la ligne 1.
+        const regular=route.schedule.main.includes(pattern) ||
+          (route.number==='1' && pattern.ids.length>=31);
+        if (!regular) continue;
+        for (const id of pattern.ids) colors.set(route.stops[id].name,route.color);
+        for (const id of pattern.links) paths.add(id);
+      }
+      for (const id of paths) {
+        const {path,source}=route.segments[id];
+        links.push({path,color:route.color,approx:source!==route.number});
+      }
     }
-    document.getElementById('approx').hidden = !links.some(i=>route.segments[i].source!==route.number);
-    draw();
+    for (const s of stations) {
+      s.main=colors.has(s.name);
+      s.button.style.setProperty('--color',colors.get(s.name)||'var(--muted)');
+      s.button.classList.toggle('extra',!s.main);
+    }
+    const pts=links.flatMap(l=>l.path);
+    const xs=pts.map(p=>p[0]), ys=pts.map(p=>p[1]);
+    bounds=[Math.min(...xs),Math.max(...xs),Math.min(...ys),Math.max(...ys)];
+    fit(routes.length>1);
   }
-  function fit() {
-    const bounds=schedule.main.flatMap(p=>p.links.flatMap(id=>route.segments[id].path));
-    const xs=bounds.map(p=>p[0]), ys=bounds.map(p=>p[1]);
-    const left=Math.min(...xs), right=Math.max(...xs), top=Math.min(...ys), bottom=Math.max(...ys);
-    cx=(left+right)/2;
-    cy=(top+bottom)/2;
-    base=Math.max(width/(last.x+size-first.x),height/(last.y+size-first.y),
-      Math.min((width-90)/(right-left),(height-116)/(bottom-top)));
-    scale=base;
+  function fit(overview=false) {
+    if (!bounds) return;
+    const [left,right,top,bottom]=bounds;
+    const v=viewport();
+    const initial=overview && mobile();
+    scale=Math.max(base,initial ? .115 : 0,Math.min((v.w-70)/(right-left),(v.h-90)/(bottom-top)));
+    center(initial?[0,2050]:[(left+right)/2,(top+bottom)/2]);
     draw();
   }
   function resize() {
     width=root.clientWidth;
     height=root.clientHeight;
-    canvas.width=Math.round(width*devicePixelRatio);
-    canvas.height=Math.round(height*devicePixelRatio);
-    fit();
+    const ratio=Math.min(2,devicePixelRatio);
+    canvas.width=Math.round(width*ratio);
+    canvas.height=Math.round(height*ratio);
+    base=Math.max(.025,width/(last.x+size-first.x),height/(last.y+size-first.y));
+    if(scale) {
+      scale=Math.max(base,scale);
+      draw();
+    }
   }
-  function zoom(factor,x=width/2,y=height/2) {
-    const next=clamp(scale*factor,base,base*5);
-    cx+=(x-width/2)*(1/scale-1/next);
-    cy+=(y-height/2)*(1/scale-1/next);
+  function zoom(factor,x,y,dx=0,dy=0) {
+    autoCenter=false;
+    const next=clamp(scale*factor,base,zoomLimit);
+    cx+=(x-width/2)/scale-(x+dx-width/2)/next;
+    cy+=(y-height/2)/scale-(y+dy-height/2)/next;
     scale=next;
-    if (scale===base) fit();
-    else draw();
+    requestDraw();
   }
-  root.querySelector('#plus').onclick=()=>zoom(1.5);
-  root.querySelector('#minus').onclick=()=>zoom(1/1.5);
-  root.querySelector('#fit').onclick=fit;
+  function step(factor) {
+    const v=viewport();
+    zoom(factor,v.x,v.y);
+  }
+  $('plus').onclick=()=>step(1.5);
+  $('minus').onclick=()=>step(1/1.5);
+  $('fit').onclick=()=>{autoCenter=false;fit()};
   root.addEventListener('wheel',e=>{
     e.preventDefault();
-    const r=root.getBoundingClientRect();
-    zoom(e.deltaY<0?1.2:1/1.2,e.clientX-r.left,e.clientY-r.top);
+    zoom(Math.exp(-clamp(e.deltaY,-150,150)*.003),e.clientX,e.clientY);
   },{passive:false});
   root.addEventListener('keydown',e=>{
-    if (e.key==='+' || e.key==='-') zoom(e.key==='+'?1.5:1/1.5);
+    if (e.key==='+' || e.key==='-') step(e.key==='+'?1.5:1/1.5);
     const arrow={ArrowLeft:[-1,0],ArrowRight:[1,0],ArrowUp:[0,-1],ArrowDown:[0,1]}[e.key];
     if (!arrow) return;
     e.preventDefault();
-    cx+=arrow[0]*70/scale;
-    cy+=arrow[1]*70/scale;
-    draw();
+    zoom(1,0,0,-arrow[0]*70,-arrow[1]*70);
   });
-  let drag;
+  const points=new Map();
+  let moved=false;
+  function gesture() {
+    const [a,b]=points.values();
+    return b ? [(a.x+b.x)/2,(a.y+b.y)/2,Math.max(1,Math.hypot(a.x-b.x,a.y-b.y))] : [a.x,a.y,1];
+  }
   root.onpointerdown=e=>{
-    if (e.target.closest('button') || !e.isPrimary || e.button!==0) return;
-    root.setPointerCapture(e.pointerId);
-    drag=[e.clientX,e.clientY,cx,cy];
+    if(e.button!==0) return;
+    if(!points.size) moved=false;
+    else moved=true;
+    points.set(e.pointerId,{x:e.clientX,y:e.clientY});
+    // Capturer sur la cible préserve les clics simples sur les arrêts et les bus.
+    (e.target.closest('button')||root).setPointerCapture(e.pointerId);
   };
-  root.onlostpointercapture=()=>{drag=null};
   root.onpointermove=e=>{
-    if (!drag || !e.isPrimary) return;
-    cx=drag[2]-(e.clientX-drag[0])/scale;
-    cy=drag[3]-(e.clientY-drag[1])/scale;
-    draw();
+    if(!points.has(e.pointerId)) return;
+    const [x,y,d]=gesture();
+    const p=points.get(e.pointerId);
+    if(!moved && Math.hypot(e.clientX-p.x,e.clientY-p.y)<5) return;
+    moved=true;
+    points.set(e.pointerId,{x:e.clientX,y:e.clientY});
+    const [nx,ny,nd]=gesture();
+    zoom(nd/d,x,y,nx-x,ny-y);
   };
+  root.onpointerup=root.onpointercancel=root.onlostpointercapture=e=>points.delete(e.pointerId);
+  root.addEventListener('click',e=>{
+    if(moved && e.detail) {e.preventDefault();e.stopPropagation()}
+  },true);
+  function focus(xy,minimum=.30) {
+    autoCenter=false;
+    scale=Math.max(scale,minimum);
+    center(xy);
+    draw();
+  }
   theme();
   resize();
   new ResizeObserver(resize).observe(root);
   matchMedia('(prefers-color-scheme: dark)').addEventListener('change',()=>{theme();draw()});
-  return {setRoute,fit,
-    highlight(name,center) {
-      selected=name;
-      const station=stations.find(s=>s.name===name);
-      if (station && center) [cx,cy]=station.xy;
-      draw();
+  return {setRoutes,fit,focus,
+    highlight(stop) {
+      selected=stop?.name||'';
+      if(stop && contains(stop.xy)) focus(stop.xy);
+      else requestDraw();
     },
     update(list) {
       vehicles=list;
       placeVehicles();
-    }
+    },
+    locate(xy,explicit) {
+      if (!contains(xy)) return false;
+      position=xy;
+      me.hidden=false;
+      if(explicit || autoCenter) focus(xy,.32);
+      else place(me,xy);
+      return true;
+    },
+    contains
   };
+  function contains([x,y]) {
+    return x>=first.x && x<=last.x+size && y>=first.y && y<=last.y+size;
+  }
 }

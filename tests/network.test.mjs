@@ -1,0 +1,78 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {runInNewContext} from 'node:vm';
+
+const source=['data/geneva','data/line1','data/line11','data/line25','schedule','journeys']
+  .map(path=>readFileSync(path+'.js','utf8')).join('\n');
+const {geneva,routes,createSchedule,createJourneys,gpsPoint}=runInNewContext(source+
+  '\n;({geneva,routes:[line1,line11,line25],createSchedule,createJourneys,gpsPoint})',
+  {URLSearchParams,AbortSignal});
+const clock=createSchedule(routes[0]);
+for(const route of routes) {
+  test('Ligne '+route.number+' · tracés et interpolation dans les deux sens',()=>{
+    const schedule=createSchedule(route);
+    const all=schedule.day('2026-12-24',null);
+    for(const direction of [0,1]) {
+      assert.ok(all.some(run=>run.direction===direction && schedule.locate(run,638)));
+    }
+    for(const pattern of route.patterns) {
+      assert.equal(pattern.links.length,pattern.ids.length-1);
+      pattern.links.forEach((id,i)=>{
+        const {path,lengths}=route.segments[id];
+        assert.deepEqual(path[0],route.stops[pattern.coords[i]].xy);
+        assert.deepEqual(path.at(-1),route.stops[pattern.coords[i+1]].xy);
+        assert.ok(lengths.at(-1)>0);
+      });
+    }
+    for(const trip of Object.values(route.trips)) {
+      const run={...trip,pattern:route.patterns[trip.pattern],shift:0,
+        begin:trip.times[0][1],finish:trip.times.at(-1)[0]};
+      for(let m=run.begin;m<run.finish;m+=.5) {
+        const pos=schedule.locate(run,m);
+        assert.ok(pos.xy.every(Number.isFinite) && Number.isFinite(pos.bearing));
+      }
+    }
+  });
+}
+
+test('Tous les arrêts sont couverts par le plan et accessibles par leur nom',()=>{
+  const {stations,region,grid}=geneva;
+  const journeys=createJourneys(stations,clock,()=>assert.fail('Requête inattendue'));
+  assert.equal(new Set(stations.map(s=>s.name)).size,870);
+  for(const stop of stations) {
+    const [x,y]=stop.xy;
+    assert.ok(region.some(t=>x>=t.x && x<t.x+t.size && y>=t.y && y<t.y+t.size),stop.name);
+    assert.equal(journeys.search(stop.name)[0].stop.id,stop.id);
+  }
+  assert.equal(journeys.search('hopital trois chene')[0].stop.name,'Thônex, Hôpital Trois-Chêne');
+  const point=gpsPoint(grid,6.11808,46.2164);
+  const near=journeys.search('',point)[0];
+  assert.equal(near.stop.name,'Vernier, Bouchet');
+  assert.ok(near.distance<10);
+  assert.equal(gpsPoint(grid,2.35,48.86),null);
+});
+
+test('Départs en ligne triés par heure prévue, annulation et cache',async()=>{
+  const stop=geneva.stations.find(s=>s.name==='Vernier, Bouchet');
+  const planned='2026-12-24T10:00:00+0100';
+  let calls=0;
+  const journeys=createJourneys(geneva.stations,clock,async url=>{
+    calls++;
+    assert.equal(new URL(url).searchParams.get('id'),stop.id);
+    return {ok:true,json:async()=>({station:stop,stationboard:[
+      {number:'22',to:'A',stop:{departure:planned,delay:6}},
+      {number:'14',to:'B',stop:{departure:planned,delay:4,
+        prognosis:{departure:'2026-12-24T10:02:00+0100',platform:'C'}}},
+      {number:'18',to:'C',cancelled:true,stop:{departure:planned}}
+    ]})};
+  });
+  const rows=await journeys.board(stop);
+  assert.equal(rows.length,2);
+  assert.equal(rows[0].number,'14');
+  assert.equal(rows[0].delay,2);
+  assert.equal(rows[0].platform,'C');
+  assert.equal(journeys.hhmm(rows[1].at),'10:06');
+  await journeys.board(stop);
+  assert.equal(calls,1);
+});

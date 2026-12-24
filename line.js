@@ -1,228 +1,391 @@
 (() => {
-  const $ = id=>document.getElementById(id);
-  const route = new URLSearchParams(location.search).get('ligne')==='10' ? line10 : line22;
-  const {number,stops}=route;
-  const schedule=createSchedule(route);
-  const {short,time}=schedule;
-  const feed=createRealtime(route,schedule).create();
-  const buttons=new Map();
-  let enabled=true, dir=number==='22'?null:0;
-  let selected='', station='', live=true, planned=[], dateKey='', routeKey='';
-  const directions=()=>dir===null?[0,1]:[dir];
-  const labels=number==='22'?['Rondeau','Jardin Botanique']:['Rive','Aéroport'];
-  const filters=document.querySelectorAll('[data-dir]');
-  function updateFilters() {
-    for (const b of filters) {
-      const value=b.dataset.dir;
-      b.setAttribute('aria-pressed',String(value===(dir===null?'both':String(dir))));
-      if (value!=='both') b.textContent=labels[value];
-    }
+  const $=id=>document.getElementById(id);
+  const routes=[line1,line10,line11,line22,line25];
+  const colors=['#3465af','#077e77','#b85127','#7551b3','#a53568'];
+  const pool={running:0,retryAt:0};
+  routes.forEach((r,i)=>{
+    r.color=colors[i];
+    r.schedule=createSchedule(r);
+    r.feed=createRealtime(r,r.schedule,pool).create();
+    r.planned=r.runs=[];
+  });
+  const clock=line22.schedule, {time,short}=clock;
+  const journeys=createJourneys(geneva.stations,clock);
+  const query=new URLSearchParams(location.search).get('ligne');
+  let filter=routes.find(r=>r.number===query) || null;
+  let active=[],choice=null,position=null,tracking=null,date='',minute=0,enabled=true,turn=0;
+  let board=null,boardAt=0,loading=false,tripToken=0;
+  const markers=new Map();
+  const map=createMap($('map'),selectStop,short);
+  const visible=()=>filter?[filter]:routes;
+  const online=()=>enabled && navigator.onLine;
+  const color=number=>routes.find(r=>r.number===number)?.color || '#506575';
+  function el(tag,content,cls) {
+    const node=document.createElement(tag);
+    if(content!=null) node.textContent=content;
+    if(cls) node.className=cls;
+    return node;
   }
-  $('line').value=number;
-  $('line').onchange=()=>{location.search='?ligne='+$('line').value};
-  $('lineTitle').textContent=number==='22'?'Jardin Botanique ↔ Carouge, Rondeau':'Genève-Aéroport ↔ Rive';
-  $('badge').textContent=number;
-  document.title='Geneva Transit · Ligne '+number;
-  updateFilters();
-  const map=createMap($('map'),selectStop,route,schedule);
-  $('when').min=schedule.start+'T00:00';
-  $('when').max=schedule.end+'T23:59';
-
-  function selectStop(name,center=false) {
-    station=name;
-    selected='';
-    render();
-    map.highlight(name,center);
-  }
-  function selectBus(key) {
-    selected=key;
-    station='';
-    map.highlight('');
-    render();
-  }
-  function marker(run) {
-    const b = document.createElement('button');
-    b.className='marker';
-    b.dataset.direction=run.direction;
-    b.innerHTML='<span class="vehicle-glyph bus" aria-hidden="true"><span class="vehicle-body"></span><span class="vehicle-feet"></span></span><span class="vehicle-number"></span><span class="bearing" aria-hidden="true"></span>';
-    b.querySelector('.vehicle-number').textContent=number;
-    b.onclick=()=>selectBus(run.key);
-    $('buses').append(b);
-    buttons.set(run.key,b);
+  function badge(number) {
+    const b=el('span',number,'badge');
+    b.style.setProperty('--color',color(number));
     return b;
   }
-  function displayRoute(active) {
-    const patterns = [...directions().map(d=>schedule.main[d]),...active.map(b=>b.run.pattern)];
-    if (station && !patterns.some(p=>p.ids.some(id=>stops[id].name===station))) {
-      const extra=route.patterns.find(p=>directions().includes(p.direction) && p.ids.some(id=>stops[id].name===station));
-      if (extra) patterns.push(extra);
-    }
-    const key = dir+'/'+[...new Set(patterns.flatMap(p=>p.links))].sort().join();
-    if (key===routeKey) return;
-    routeKey=key;
-    map.setRoute(patterns);
-    const names = new Set(directions().flatMap(d=>schedule.main[d].ids.map(id=>stops[id].name)));
-    for (const p of route.patterns) {
-      if (directions().includes(p.direction)) for (const id of p.ids) names.add(stops[id].name);
-    }
-    $('stop').replaceChildren(new Option('Choisir un arrêt…',''));
-    for (const name of names) $('stop').add(new Option(short(name),name));
+  function delta(n) {
+    if(n==null) return 'Horaire';
+    const value=Math.round(n);
+    return value===0?'À l’heure':(value>0?'+':'−')+Math.abs(value)+' min';
   }
-  function delayLabel(delta) {
-    if (delta==null) return 'Horaire théorique';
-    const seconds=Math.round(Math.abs(delta)*60);
-    if (seconds===0) return 'À l’heure';
-    return (delta>0?'+':'−')+(seconds<60?seconds+' s':Math.round(seconds/60)+' min');
+  let timeout;
+  function notice(text) {
+    $('message').textContent=text;
+    $('message').hidden=false;
+    clearTimeout(timeout);
+    timeout=setTimeout(()=>{$('message').hidden=true},4300);
   }
-  function platform(run,i) {
-    return run.platforms?.[i] || stops[run.pattern.ids[i]].platform;
+  function hideSearch() {
+    $('suggestions').hidden=$('options').hidden=true;
   }
-  function row(name,run,i,field) {
-    const el=document.createElement('div'), title=document.createElement('span'), clock=document.createElement('b');
-    const at=run.times[i][field]+run.shift;
-    const quai=platform(run,i);
-    const delta=run.changes?.[i][field];
-    if (dir===null && field===1) title.dataset.direction=run.direction;
-    title.textContent=short(name)+(quai?' · '+quai:'');
-    clock.textContent=time(at)+(at>=1440?' +1':'');
-    if (run.cancelled || delta!=null) {
-      const change=document.createElement('small');
-      change.textContent=run.cancelled?'Supprimé':delayLabel(delta);
-      if (run.cancelled || delta>0) change.className='late';
-      clock.append(change);
-    }
-    el.append(title,clock);
-    $('rows').append(el);
+  function close() {
+    hideSearch();
+    $('search').value='';
+    $('planner').hidden=$('details').hidden=true;
+    choice=board=null;
+    tripToken++;
+    map.highlight(null);
+    for(const m of markers.values()) m.classList.remove('selected');
   }
-  function panel(bus,minute,inRange,runs,state) {
+  function selectRoute(route) {
+    close();
+    filter=route;
+    for (const b of $('lines').children) b.setAttribute('aria-pressed',String(b.dataset.line===(route?.number||'all')));
+    map.setRoutes(visible());
+    render();
+  }
+  for(const r of [null,...routes]) {
+    const b=el('button',r?.number||'Toutes');
+    b.dataset.line=r?.number||'all';
+    b.style.setProperty('--color',r?.color||'#16413f');
+    b.setAttribute('aria-label',r?'Ligne '+r.number:'Toutes les lignes');
+    b.onclick=()=>selectRoute(r);
+    $('lines').append(b);
+  }
+  function heading(name,subtitle,number) {
+    const box=el('div',null,'heading');
+    if(number) box.append(badge(number));
+    const text=el('div');
+    text.append(el('h2',name),el('div',subtitle,'sub'));
+    box.append(text);
+    $('selection').replaceChildren(box);
+  }
+  function row(name,at,delay,quai,number) {
+    const box=el('div',null,'board-row');
+    if(number) box.append(badge(number));
+    const label=el('div',name);
+    if(quai) label.append(el('div','Quai '+quai,'sub'));
+    const right=el('div',null,'times');
+    right.append(el('b',at),el('small',delta(delay),delay>0?'late':''));
+    box.append(label,right);
+    $('rows').append(box);
+  }
+  function selectBus(key) {
+    close();
+    choice={key};
+    $('details').hidden=false;
+    $('details').scrollTop=0;
+    render();
+    const bus=active.find(b=>b.run.key===key);
+    if(bus) map.focus(bus.xy,.16);
+  }
+  function showBus(bus) {
+    const {route,run,next,waiting}=bus;
+    heading('Bus '+route.number,'Vers '+short(run.headsign),route.number);
     $('rows').replaceChildren();
-    $('stop').value=station;
-    const heading = (label,value)=>{
-      const b=document.createElement('strong');
-      b.textContent=value;
-      $('summary').replaceChildren(label,b);
-    };
-    let focus,index,field;
-    $('badge').dataset.direction=bus?.run.direction??dir??'';
-    if (bus) {
-      const {run,next,waiting}=bus;
-      $('title').textContent=number==='22'?'Bus 22':'Trolleybus 10';
-      $('direction').textContent='Direction '+short(run.headsign);
-      focus=run;
-      index=waiting?next-1:next;
-      field=waiting?1:0;
-      const quai=platform(run,index);
-      const stop=stops[run.pattern.ids[index]];
-      heading((waiting?'Départ prévu à ':'Prochain arrêt à ')+time(run.times[index][field]+run.shift),
-        short(stop.name)+(quai?' · quai '+quai:''));
-      $('boardTitle').textContent='Arrivées prévues';
-      for (let i=next;i<Math.min(next+4,run.times.length);i++) {
-        row(stops[run.pattern.ids[i]].name,run,i,0);
-      }
-    } else {
-      const name=station || stops[schedule.main[dir??0].ids[0]].name;
-      $('title').textContent=short(name);
-      $('direction').textContent=dir===null?'Deux sens':'Vers '+labels[dir];
-      const list=inRange?schedule.departures(runs,name,minute):[];
-      const first=list.find(item=>!item.run.cancelled);
-      $('boardTitle').textContent=list.length?'Départs prévus':'';
-      if (!inRange) {
-        heading('Horaire indisponible','Date hors période');
-      } else if (first) {
-        focus=first.run;
-        index=first.index;
-        field=1;
-        const quai=platform(focus,index);
-        heading('Prochain départ'+(quai?' · quai '+quai:''),time(first.at)+(first.at>=1440?' demain':''));
-      } else {
-        const terminal=schedule.main[dir??0].ids.at(-1);
-        heading(dir!==null && stops[terminal].name===name?'Terminus dans ce sens':'Horaire théorique','Aucun départ prévu');
-      }
-      for (const {run,index:i} of list.slice(0,4)) row(run.headsign,run,i,1);
+    for(let i=waiting?next-1:next;i<Math.min(next+4,run.times.length);i++) {
+      const stop=route.stops[run.pattern.ids[i]],field=i<next?1:0;
+      row((field?'Départ · ':'')+short(stop.name),time(run.times[i][field]+run.shift),
+        run.changes?.[i][field],run.platforms?.[i]||stop.platform);
     }
-    const delta=focus?.changes?.[index][field];
-    $('forecast').textContent=focus ? delayLabel(delta)+(delta?' · horaire '+time(focus.times[index][field]+focus.shift-delta):'') : '';
-    $('forecast').classList.toggle('late',delta>0);
-    const note=$('note');
-    if (!inRange) note.textContent='Choisissez une date entre le 13 décembre 2026 et le 11 décembre 2027.';
-    else if (!live) note.textContent='Consultation à heure fixe. Seul l’horaire théorique est utilisé.';
-    else if (!enabled) note.textContent='Prévisions désactivées. Les positions suivent l’horaire local.';
-    else if (focus?.received) {
-      note.textContent='Prévisions reçues à '+schedule.now(focus.received).slice(11)+' · transport.opendata.ch. Les heures sans indication suivent l’horaire.';
-    } else if (state.failed) note.textContent='Prévisions indisponibles. L’horaire local reste accessible.';
-    else if (state.loading) note.textContent='Recherche des prévisions de passage…';
-    else note.textContent='Aucune prévision pour ce passage. Les positions suivent l’horaire local.';
+    $('note').textContent=run.received?'Prévisions reçues à '+clock.now(run.received).slice(11):'Position estimée selon l’horaire théorique.';
+  }
+  async function refreshBoard(stop) {
+    if(!online() || loading || Date.now()-boardAt<45000 || document.hidden) return;
+    const token=choice;
+    loading=true;
+    boardAt=Date.now();
+    try {
+      const result=await journeys.board(stop);
+      if(token===choice) board=result;
+    } catch {
+      if(token===choice) board=null;
+    } finally {
+      if(token===choice) {loading=false;showBoard(stop)}
+    }
+  }
+  function showBoard(stop) {
+    const current=Date.now();
+    const local=routes.flatMap(r=>r.schedule.departures(r.runs,stop.name,minute)
+      .filter(d=>!d.run.cancelled).slice(0,6).map(d=>({
+        number:r.number,destination:d.run.headsign,platform:d.run.platforms?.[d.index]||d.stop.platform,
+        at:current+(d.at-minute)*60000,delay:d.run.changes?.[d.index][1]
+      }))).sort((a,b)=>a.at-b.at);
+    const fresh=online() && board && current-boardAt<90000;
+    const rows=fresh?board.filter(d=>d.at>=current-30000):local;
+    $('rows').replaceChildren();
+    for (const d of rows.slice(0,18)) {
+      row(short(d.destination),journeys.hhmm(d.at),d.delay,d.platform,d.number);
+    }
+    $('note').textContent=loading?'Actualisation des départs…':fresh?
+      (rows.length?'Départs actualisés à '+clock.now(boardAt).slice(11):'Aucun départ annoncé.') :
+      (rows.length?'Départs locaux · lignes 1, 10, 11, 22 et 25.':'Aucun départ local disponible. Les autres lignes nécessitent Internet.');
+  }
+  function selectStop(stop) {
+    $('search').blur();
+    close();
+    choice={stop};
+    boardAt=0;
+    loading=false;
+    $('details').hidden=false;
+    $('details').scrollTop=0;
+    heading(short(stop.name),stop.name.split(', ')[0]+' · Prochains départs');
+    const actions=el('div',null,'actions');
+    for(const [id,label] of [['from','Partir d’ici'],['to','Aller ici']]) {
+      const button=el('button',label);
+      button.onclick=()=>openPlanner(id,stop);
+      actions.append(button);
+    }
+    $('selection').append(actions);
+    showBoard(stop);
+    refreshBoard(stop);
+    map.highlight(stop);
+    if(!map.contains(stop.xy)) notice('Cet arrêt se trouve hors du plan détaillé.');
+  }
+  function marker(bus) {
+    const b=el('button',null,'marker');
+    b.innerHTML='<span class="vehicle-glyph bus" aria-hidden="true"><span class="vehicle-body"></span><span class="vehicle-feet"></span></span><span class="vehicle-number"></span><span class="bearing" aria-hidden="true"></span>';
+    b.querySelector('.vehicle-number').textContent=bus.route.number;
+    b.style.setProperty('--vehicle-color',bus.route.color);
+    b.dataset.direction=bus.run.direction;
+    b.dataset.line=bus.route.number;
+    b.onclick=()=>selectBus(bus.run.key);
+    $('buses').append(b);
+    markers.set(bus.run.key,b);
+    return b;
   }
   function render() {
-    const value=live?schedule.now():$('when').value;
-    if (!value) return;
-    const [date,hour]=value.split('T');
-    const [h,m,s=0]=hour.split(':').map(Number);
-    const minute=h*60+m+s/60;
-    if (live && document.activeElement!==$('when')) $('when').value=value.slice(0,16);
-    $('clock').textContent=live?hour:'Le '+date.split('-').slice(1).reverse().join('.')+' · '+hour;
-    $('now').disabled=live;
-    if (dateKey!==date+'/'+dir) {
-      dateKey=date+'/'+dir;
-      planned=schedule.day(date,dir);
-    }
-    const inRange=date>=schedule.start && date<=schedule.end;
-    const online=navigator.onLine;
-    const useFeed=live && enabled && inRange && online;
-    const state=useFeed ? feed.read(planned,minute,station,!document.hidden) : {runs:planned,failed:!online};
-    const {runs}=state;
-    const active=inRange?runs.map(r=>schedule.locate(r,minute)).filter(Boolean):[];
-    const covered=active.filter(b=>b.run.changes).length;
-    const hasData=covered>0 || runs.some(r=>r.received && r.finish>=minute && r.begin<=minute+90);
-    $('feed').disabled=!live || !inRange;
-    $('feed').setAttribute('aria-pressed',String(enabled));
-    $('feed').title=enabled?'Désactiver les prévisions en ligne':'Activer les prévisions en ligne';
-    $('feed').classList.toggle('connected',hasData);
-    $('feedLabel').textContent=!live || !inRange || !enabled ? 'Horaire théorique' :
-      !online ? 'Hors ligne' : hasData ? (active.length>covered?'Prévisions partielles':'Prévisions en direct') :
-      state.failed ? 'Direct indisponible' : state.loading ? 'Prévisions…' : 'Sans prévision';
-    displayRoute(active);
-    $('count').textContent=active.length+' bus estimé'+(active.length===1?'':'s');
-    const current=station?null:active.find(b=>b.run.key===selected) || active[0];
-    selected=current?.run.key || '';
-    for (const [key,button] of buttons) {
-      if (!active.some(b=>b.run.key===key)) {
-        button.remove();
-        buttons.delete(key);
+    const value=clock.now(),today=value.slice(0,10);
+    minute=Number(value.slice(11,13))*60+Number(value.slice(14,16))+Number(value.slice(17))/60;
+    if(date!==today) {
+      date=today;
+      for(const r of routes) {
+        r.planned=r.runs=date>=clock.start && date<=clock.end?r.schedule.day(date,null):[];
       }
     }
-    for (const bus of active) {
-      const {run,next}=bus;
-      const button=buttons.get(run.key) || marker(run);
-      button.classList.toggle('selected',bus===current);
-      button.setAttribute('aria-pressed',String(bus===current));
-      button.style.setProperty('--heading',bus.bearing+'rad');
-      // Réserver la place du numéro sous le pare-brise quand la flèche pointe vers le bas.
-      button.style.setProperty('--radius',(18+12*Math.max(0,Math.sin(bus.bearing))**5)+'px');
-      button.title='Bus '+number+' vers '+short(run.headsign)+' · '+short(stops[run.pattern.ids[next]].name)+' à '+time(run.times[next][0]+run.shift);
-      button.title+=' · '+delayLabel(run.changes?.[next][0]);
-      button.setAttribute('aria-label',button.title);
-      bus.button=button;
+    const shown=visible();
+    // Alterner la priorité entre lignes quand la limite de requêtes est atteinte.
+    const first=turn++%shown.length;
+    const ordered=[...shown.slice(first),...shown.slice(0,first)];
+    active=[];
+    let pending=false;
+    for(const r of ordered) {
+      const state=online()?r.feed.read(r.planned,minute,'',!document.hidden):{runs:r.planned};
+      r.runs=state.runs;
+      pending ||= state.loading;
+      for(const run of r.runs) {
+        const pos=r.schedule.locate(run,minute);
+        if(pos) active.push({...pos,route:r});
+      }
+    }
+    active.sort((a,b)=>a.run.key.localeCompare(b.run.key));
+    const covered=active.filter(b=>b.run.changes).length;
+    $('info').classList.toggle('connected',covered>0);
+    $('feedLabel').textContent=!navigator.onLine?'Hors ligne':covered?(covered===active.length?'En direct':'Direct partiel'):pending?'Connexion…':'Horaires';
+    $('coverage').textContent=covered+' sur '+active.length+' bus avec prévisions récentes. Les autres suivent l’horaire théorique.';
+    $('count').textContent=active.length+' bus';
+    if(date<clock.start || date>clock.end) $('count').textContent='Horaires à renouveler';
+    for(const [key,b] of markers) if(!active.some(v=>v.run.key===key)) {b.remove();markers.delete(key)}
+    for(const bus of active) {
+      const {run,route,next,bearing}=bus;
+      const b=markers.get(run.key)||marker(bus);
+      b.classList.toggle('selected',choice?.key===run.key);
+      b.setAttribute('aria-pressed',String(choice?.key===run.key));
+      b.style.setProperty('--heading',bearing+'rad');
+      b.style.setProperty('--radius',(18+12*Math.max(0,Math.sin(bearing))**5)+'px');
+      b.title='Bus '+route.number+' vers '+short(run.headsign)+' · '+short(route.stops[run.pattern.ids[next]].name)+' à '+time(run.times[next][0]+run.shift)+' · '+delta(run.changes?.[next][0]);
+      b.setAttribute('aria-label',b.title);
+      bus.button=b;
     }
     map.update(active);
-    panel(current,minute,inRange,runs,state);
+    if(choice?.key) {
+      const bus=active.find(b=>b.run.key===choice.key);
+      if(bus) showBus(bus);
+      else {close();notice('Cette course ne circule plus.')}
+    } else if(choice?.stop) {
+      refreshBoard(choice.stop);
+      showBoard(choice.stop);
+    }
   }
-  $('feed').onclick=()=>{enabled=!enabled;render()};
-  for (const event of ['online','offline','pageshow']) window.addEventListener(event,render);
-  document.addEventListener('visibilitychange',()=>{if (!document.hidden) render()});
-  $('stop').onchange=e=>selectStop(e.target.value,true);
-  $('when').onchange=()=>{
-    live=!$('when').value;
+  function openPlanner(id,stop) {
+    close();
+    $('planner').hidden=false;
+    $('planner').scrollTop=0;
+    if(id) $(id).value=stop.name;
+    $('results').replaceChildren();
+    const input=id==='from'?$('to'):$('from');
+    input.focus();
+  }
+  function matches(input) {
+    const list=input.id==='search'?$('suggestions'):$('options');
+    const text=input.value.trim();
+    list.replaceChildren();
+    list.hidden=false;
+    const matches=!text && !position ?
+      ['gare Cornavin','Genève-Aéroport, Terminal','Genève, Bel-Air','Genève, Rive'].map(name=>journeys.search(name)[0]) :
+      journeys.search(text,position).slice(0,10);
+    if(!text) list.append(el('p',position?'Arrêts à proximité':'Arrêts principaux','sub'));
+    if(!matches.length) list.append(el('p','Aucun arrêt trouvé. Essayez un autre nom.','sub'));
+    for(const {stop,distance} of matches) {
+      const b=el('button',stop.name,'choice');
+      b.type='button';
+      if(Number.isFinite(distance)) b.append(el('small',distance<1000?Math.round(distance)+' m':(distance/1000).toFixed(1)+' km'));
+      b.onclick=()=>{
+        if(input.id==='search') selectStop(stop);
+        else {
+          input.value=stop.name;
+          list.hidden=true;
+          const other=input.id==='from'?$('to'):$('from');
+          if(!other.value) other.focus();
+          else input.blur();
+        }
+      };
+      b.onkeydown=e=>{
+        if(e.key==='ArrowDown'||e.key==='ArrowUp') {
+          e.preventDefault();
+          (e.key==='ArrowDown'?b.nextElementSibling:b.previousElementSibling)?.focus();
+        }
+      };
+      list.append(b);
+    }
+  }
+  for(const id of ['search','from','to']) {
+    const input=$(id);
+    input.onfocus=()=>{
+      if(id==='search') {
+        const value=input.value;
+        close();
+        input.value=value;
+      }
+      matches(input);
+    };
+    input.oninput=()=>{
+      tripToken++;
+      $('results').replaceChildren();
+      matches(input);
+    };
+    input.onkeydown=e=>{
+      const list=id==='search'?$('suggestions'):$('options');
+      if(!list.hidden && ['Enter','ArrowDown'].includes(e.key)) {
+        e.preventDefault();
+        const b=list.querySelector('button');
+        if(e.key==='Enter') b?.click(); else b?.focus();
+      }
+    };
+  }
+  $('trip').onclick=()=>openPlanner();
+  $('swap').onclick=()=>{
+    [$('from').value,$('to').value]=[$('to').value,$('from').value];
+    tripToken++;
+    $('results').replaceChildren();
+    hideSearch();
+  };
+  $('journey').onsubmit=async e=>{
+    e.preventDefault();
+    hideSearch();
+    const token=++tripToken;
+    const result=$('results');
+    const [from,to]=['from','to'].map(id=>geneva.stations.find(s=>s.name===$(id).value));
+    if(!from || !to || from===to) {
+      result.textContent='Sélectionnez deux arrêts différents dans les suggestions.';
+      return;
+    }
+    result.textContent='Recherche des prochains trajets…';
+    let options,local=false;
+    if(online()) {
+      try {options=await journeys.connections(from,to)} catch {options=null}
+    }
+    if(token!==tripToken) return;
+    if(!options?.length) {
+      options=journeys.direct(routes,from,to,minute);
+      local=true;
+    }
+    result.replaceChildren();
+    if(!options.length) {
+      result.textContent=online()?'Aucun trajet trouvé pour ces arrêts.':'Aucun trajet direct. Les correspondances nécessitent Internet et les prévisions activées.';
+      return;
+    }
+    result.append(el('p',local?'Trajets directs selon les horaires locaux':'Départs proposés · durées estimées','sub'));
+    for(const option of options) {
+      const box=el('div',null,'option');
+      box.append(el('strong',option.minutes+' min'),el('b',option.start+' → '+option.end));
+      for(const leg of option.legs) box.append(el('p',leg));
+      result.append(box);
+    }
+  };
+  function locate(explicit=false) {
+    if(!navigator.geolocation) {
+      if(explicit) notice('Localisation indisponible dans ce navigateur.');
+      return;
+    }
+    if(explicit) {
+      close();
+      if(position) {map.locate(position,true);return}
+    }
+    if(tracking!==null) navigator.geolocation.clearWatch(tracking);
+    tracking=navigator.geolocation.watchPosition(({coords})=>{
+      const point=gpsPoint(geneva.grid,coords.longitude,coords.latitude);
+      if(!point || !map.locate(point,explicit)) {
+        position=null;
+        $('me').hidden=true;
+        if(explicit) notice('Votre position est hors du plan de Genève.');
+        explicit=false;
+        return;
+      }
+      position=point;
+      explicit=false;
+      if(document.activeElement===$('search') && !$('search').value) matches($('search'));
+    },error=>{
+      if(error.code===1) {position=null;$('me').hidden=true}
+      if(explicit) notice(error.code===1?'Autorisez la localisation dans votre navigateur pour vous situer.':'Position indisponible. Réessayez dans un instant.');
+    },{enableHighAccuracy:true,maximumAge:30000,timeout:12000});
+  }
+  $('locate').onclick=()=>locate(true);
+  $('info').onclick=()=>$('about').showModal();
+  $('feed').onclick=()=>{
+    enabled=!enabled;
+    $('feed').textContent=enabled?'Désactiver les prévisions':'Activer les prévisions';
+    $('about').close();
+    boardAt=0;
+    for(const route of routes) route.runs=route.planned;
     render();
   };
-  $('now').onclick=()=>{live=true;render()};
-  filters.forEach(b=>b.onclick=()=>{
-    dir=b.dataset.dir==='both'?null:Number(b.dataset.dir);
-    updateFilters();
-    map.fit();
-    if (station && directions().some(d=>schedule.main[d].ids.some(id=>stops[id].name===station))) selectStop(station);
-    else selectBus('');
+  document.querySelectorAll('.panel .close').forEach(b=>b.onclick=close);
+  $('about').querySelector('.close').onclick=()=>$('about').close();
+  document.addEventListener('keydown',e=>{
+    if(e.key==='Escape' && !$('about').open) {close();document.activeElement.blur()}
   });
-  render();
-  setInterval(()=>{if (live && !document.hidden) render()},1000);
+  document.addEventListener('pointerdown',e=>{
+    if(!e.target.closest('#searchbar,#suggestions,#journey')) hideSearch();
+    if(e.target.tagName==='CANVAS' && document.activeElement.tagName==='INPUT') document.activeElement.blur();
+  });
+  const resize=new ResizeObserver(()=>{
+    const panel=document.querySelector('.panel:not([hidden])');
+    document.documentElement.style.setProperty('--bottom',(panel?.offsetHeight||0)+'px');
+  });
+  resize.observe($('details'));
+  resize.observe($('planner'));
+  for(const event of ['online','offline','pageshow']) window.addEventListener(event,render);
+  document.addEventListener('visibilitychange',()=>{if(!document.hidden) render()});
+  selectRoute(filter);
+  locate();
+  setInterval(()=>{if(!document.hidden)render()},1000);
 })();
