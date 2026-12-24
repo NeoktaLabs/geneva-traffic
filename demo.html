@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="fr-CH">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Geneva Transit · Simulation</title>
+  <link rel="stylesheet" href="styles.css">
+  <script defer src="app.js"></script>
+</head>
+<body>
+<div id="genevaTransitFlat">
+  <div class="window">
+    <div class="bar">
+      <div class="brand"><div class="brandmark" aria-hidden="true">G↗</div><div><h2>Geneva Transit</h2><div class="sub">Suivi des véhicules · prototype</div></div></div>
+      <div class="simulation"><span class="dot"></span>Simulation <a class="control" href="index.html?ligne=10">Carte de la ligne 10</a></div>
+    </div>
+    <div class="toolbar">
+      <div class="filters" aria-label="Type de véhicule">
+        <button class="filter" data-type="all" aria-pressed="true">Tous</button>
+        <button class="filter" data-type="bus" aria-pressed="false">Bus</button>
+        <button class="filter" data-type="tram" aria-pressed="false">Trams</button>
+      </div>
+      <div class="tools">
+        <button id="gtTraffic" class="control" aria-pressed="false">Simuler un bouchon</button>
+        <button id="gtPause" class="control" aria-pressed="false">Ⅱ Pause</button>
+      </div>
+    </div>
+    <div class="body">
+      <div class="map" id="gtMap">
+        <svg viewBox="0 0 700 490" preserveAspectRatio="none" role="img" aria-label="Schéma de Genève avec positions simulées">
+          <defs><pattern id="gtBlocks" width="48" height="36" patternUnits="userSpaceOnUse" patternTransform="rotate(-17)"><rect x="4" y="4" width="37" height="25" rx="3" fill="var(--block)" opacity=".65"/></pattern></defs>
+          <rect width="700" height="490" fill="var(--mapland)"/><rect width="700" height="490" fill="url(#gtBlocks)"/>
+          <path d="M700 0H405L396 52 420 92 467 122 511 150 585 168 640 210 700 212Z" fill="var(--mapwater)"/>
+          <path d="M700 206 C630 210 602 184 552 181 S480 167 426 194 S354 236 327 248 S228 269 181 278 S67 295 0 321" fill="none" stroke="var(--mapwater)" stroke-width="27"/>
+          <g class="road minor"><path d="M0 80L200 250 280 490M0 140L165 220 200 490M0 210L145 245 173 490M0 390L248 315 490 470M0 440L190 386 340 490M40 0L181 130 370 222M110 0L214 120 390 182M180 0L251 105 390 144M252 0L316 75 399 92M0 28L220 175 330 219M6 345L210 292 391 283 700 336M70 490L300 332 464 281 700 259M220 490L432 321 700 287M338 490L505 341 700 385M420 490L580 368 700 412M510 490L630 420 700 452M460 210L479 304 552 490M530 215L546 305 625 490M610 224L622 311 690 468M700 241L597 266 433 247 310 274"/></g>
+          <g class="road"><path d="M0 55L137 113 238 176 324 245 388 282 700 380M5 225L133 236 226 229 327 248 420 263 700 278M92 490L204 382 282 325 325 248 306 140 269 0M0 369L171 326 278 300 382 273 474 243 700 234M369 490L398 401 455 319 490 265 523 193M545 490L504 405 451 336 389 282M175 0L232 81 306 140 400 184M0 112L188 135 306 140 395 147"/></g>
+          <text x="500" y="62" fill="var(--maptext)" font-size="17" opacity=".72" font-style="italic">Lac Léman</text>
+          <text x="70" y="306" fill="var(--maptext)" font-size="12" opacity=".72" font-style="italic">Rhône</text>
+          <text class="district" x="111" y="52">SERVETTE</text><text class="district" x="55" y="415">JONCTION</text><text class="district" x="440" y="443">CHAMPEL</text><text class="district" x="557" y="324">EAUX-VIVES</text>
+          <path id="gtRoute10" class="route" stroke="#087b7c" data-kind="bus" d="M0 55L137 113L238 176L306 140L344 191L327 248L388 282L527 323L700 380"/>
+          <path id="gtRoute12" class="route" stroke="#d55536" data-kind="tram" d="M25 390L171 326L278 300L327 248L420 263L490 265L600 278L700 278"/>
+          <path id="gtRoute15" class="route" stroke="#7055c4" data-kind="tram" d="M269 0L285 90L306 140L344 191L327 248L282 325L204 382L110 470"/>
+          <path id="gtRoute1" class="route" stroke="#3566b5" data-kind="bus" d="M92 490L204 382L282 325L388 282L455 319L504 405L545 490"/>
+          <path id="gtCongestion" d="M344 191L327 248L388 282" fill="none" stroke="#e86c22" stroke-width="14" stroke-linecap="round" opacity="0" stroke-dasharray="3 4"/>
+          <g fill="var(--surface)" stroke="var(--maptext)" stroke-width="1.5">
+            <circle cx="238" cy="176" r="5"/><circle cx="306" cy="140" r="6"/><circle cx="327" cy="248" r="6"/><circle cx="388" cy="282" r="5"/><circle cx="490" cy="265" r="5"/><circle cx="282" cy="325" r="5"/><circle cx="204" cy="382" r="5"/><circle cx="600" cy="278" r="5"/>
+          </g>
+          <g class="label"><text x="306" y="124" text-anchor="middle">Cornavin</text><text x="332" y="232">Bel-Air</text><text x="398" y="301">Rive</text><text x="491" y="252">Terrassière</text><text x="270" y="345" text-anchor="end">Plainpalais</text><text x="192" y="401" text-anchor="end">Uni-Mail</text><text x="600" y="263" text-anchor="middle">Eaux-Vives</text></g>
+          <circle id="gtUncertainty" cx="344" cy="191" r="35" fill="#0b938721" stroke="#008d83" stroke-width="1.6" stroke-dasharray="5 4"/>
+        </svg>
+        <div class="maptop"><span class="dot"></span><strong id="gtCount">8 véhicules</strong><span id="gtClock" style="color:var(--muted)">14:32:00</span></div>
+        <div class="mapnote">Schéma fictif · hors échelle</div>
+      </div>
+      <aside class="side" aria-label="Véhicule sélectionné">
+        <div class="selectedrow"><div class="linebadge" id="gtLine" style="background:#087b7c">10</div><div><strong id="gtTitle">Bus 10</strong><div class="sub" id="gtTrip">Direction Rive</div></div></div>
+        <div class="next">Arrêt de référence<strong id="gtNext">Bel-Air</strong></div>
+        <div class="status">
+          <div class="metric"><span>Vitesse simulée</span><b id="gtSpeed">22 km/h</b></div>
+          <div class="metric"><span>Retard simulé</span><b id="gtDelay">+1 min</b></div>
+        </div>
+        <div class="confidence">Fiabilité simulée<strong id="gtConfidence">Moyenne · ±120 m</strong><div class="track"><div id="gtFill" class="fill"></div></div></div>
+        <div class="rule"></div>
+        <div class="detail" id="gtExplanation"><b>Trafic fluide</b><br>La position est simulée sur le tracé de la ligne.</div>
+      </aside>
+    </div>
+    <div class="foot"><span class="legend"><span class="vehicle-glyph bus" style="--vehicle-color:#087b7c;transform:scale(.65);margin:-4px" aria-hidden="true"><span class="vehicle-roof"></span><span class="vehicle-body"></span><span class="vehicle-feet"></span></span> Véhicule simulé</span><span class="legend"><span class="ring"></span> Zone d’incertitude</span><span style="margin-left:auto">Sélectionne un véhicule pour voir ses détails</span></div>
+  </div>
+</div>
+
+</body>
+</html>

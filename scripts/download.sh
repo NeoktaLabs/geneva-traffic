@@ -1,0 +1,20 @@
+#!/bin/sh
+# Acquisition explicite uniquement. Aucun téléchargement depuis l'application.
+set -eu
+mkdir -p .cache
+cd .cache
+get() {
+  if [ ! -s "$2" ]; then
+    curl -fsSL --retry 2 "$1" -o "$2.part"
+    mv "$2.part" "$2"
+  fi
+}
+get 'https://data.opentransportdata.swiss/dataset/10155d9d-5625-43a4-988c-88a69b3874ac/resource/2804b0d3-76d4-4533-bee9-5d8259c5cafd/download/gtfs_fp2027_20261219.zip' gtfs.zip
+get 'https://extract.sitg.ge.ch/files/TPG_LIGNES-geojson.zip' lines.zip
+plan='https://app2.ge.ch/tergeoservices/rest/services/Hosted/PLAN_SITG_EPSG2056/VectorTileServer'
+get "$plan?f=json" plan.json
+for y in 18 19 20 21; do
+  for x in 14 15 16 17 18 19; do
+    get "$plan/tile/6/$y/$x.pbf" "$y-$x.pbf"
+  done
+done

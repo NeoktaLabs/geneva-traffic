@@ -1,0 +1,12 @@
+.DS_Store
+.env
+.env.*
+!.env.example
+node_modules/
+.cache/
+dist/
+.wrangler/
+.dev.vars
+.dev.vars.*
+npm-debug.log*
+.build-*/

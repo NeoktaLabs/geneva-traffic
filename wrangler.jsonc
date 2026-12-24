@@ -1,0 +1,7 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "geneva-transit",
+  "compatibility_date": "2026-12-17",
+  "build": { "command": "npm run build" },
+  "assets": { "directory": "./dist", "html_handling": "auto-trailing-slash" }
+}

@@ -1,0 +1,432 @@
+{
+  "trips": [
+    {
+      "trip": {
+        "id": ".ojp-92-22-I.1.TA.166.j27",
+        "date": "2026-12-24"
+      },
+      "number": "22",
+      "operator": "TPG",
+      "to": "Carouge GE, Rondeau",
+      "cancelled": false,
+      "passList": [
+        {
+          "station": {
+            "name": "Genève, Jardin Botanique"
+          },
+          "arrival": null,
+          "departure": "2026-12-24T10:12:00+0100",
+          "delay": 0,
+          "platform": "U",
+          "prognosis": {
+            "arrival": null,
+            "departure": "2026-12-24T10:12:00+0100"
+          }
+        },
+        {
+          "station": {
+            "name": "Genève-Sécheron, gare"
+          },
+          "arrival": "2026-12-24T10:13:00+0100",
+          "departure": "2026-12-24T10:13:00+0100",
+          "delay": 2,
+          "platform": "K",
+          "prognosis": {
+            "arrival": "2026-12-24T10:14:00+0100",
+            "departure": "2026-12-24T10:15:00+0100"
+          }
+        },
+        {
+          "station": {
+            "name": "Genève, Nations"
+          },
+          "arrival": "2026-12-24T10:15:00+0100",
+          "departure": "2026-12-24T10:15:00+0100",
+          "delay": 1,
+          "platform": "K",
+          "prognosis": {
+            "arrival": "2026-12-24T10:16:00+0100",
+            "departure": "2026-12-24T10:16:00+0100"
+          }
+        },
+        {
+          "station": {
+            "name": "Genève, Appia/CICR"
+          },
+          "arrival": "2026-12-24T10:17:00+0100",
+          "departure": "2026-12-24T10:17:00+0100",
+          "delay": 0,
+          "platform": "N",
+          "prognosis": {
+            "arrival": "2026-12-24T10:17:00+0100",
+            "departure": "2026-12-24T10:17:00+0100"
+          }
+        },
+        {
+          "station": {
+            "name": "Genève, OMS-BIT"
+          },
+          "arrival": "2026-12-24T10:18:00+0100",
+          "departure": "2026-12-24T10:18:00+0100",
+          "delay": 0,
+          "platform": "L",
+          "prognosis": {
+            "arrival": "2026-12-24T10:18:00+0100",
+            "departure": "2026-12-24T10:18:00+0100"
+          }
+        },
+        {
+          "station": {
+            "name": "Genève, Jardin des Nations/BIT"
+          },
+          "arrival": "2026-12-24T10:19:00+0100",
+          "departure": "2026-12-24T10:19:00+0100",
+          "delay": 0,
+          "platform": "S",
+          "prognosis": {
+            "arrival": "2026-12-24T10:19:00+0100",
+            "departure": "2026-12-24T10:19:00+0100"
+          }
+        },
+        {
+          "station": {
+            "name": "Grand-Saconnex, Le Pommier"
+          },
+          "arrival": "2026-12-24T10:21:00+0100",
+          "departure": "2026-12-24T10:21:00+0100",
+          "delay": 0,
+          "platform": "F",
+          "prognosis": {
+            "arrival": "2026-12-24T10:21:00+0100",
+            "departure": "2026-12-24T10:21:00+0100"
+          }
+        },
+        {
+          "station": {
+            "name": "Grand-Saconnex, Sonnex"
+          },
+          "arrival": "2026-12-24T10:23:00+0100",
+          "departure": "2026-12-24T10:23:00+0100",
+          "delay": 0,
+          "platform": "K",
+          "prognosis": {
+            "arrival": "2026-12-24T10:23:00+0100",
+            "departure": "2026-12-24T10:23:00+0100"
+          }
+        },
+        {
+          "station": {
+            "name": "Genève, Maison des Parlements"
+          },
+          "arrival": "2026-12-24T10:24:00+0100",
+          "departure": "2026-12-24T10:24:00+0100",
+          "delay": 0,
+          "platform": "E",
+          "prognosis": {
+            "arrival": "2026-12-24T10:24:00+0100",
+            "departure": "2026-12-24T10:24:00+0100"
+          }
+        },
+        {
+          "station": {
+            "name": "Genève, Tourelle"
+          },
+          "arrival": "2026-12-24T10:25:00+0100",
+          "departure": "2026-12-24T10:25:00+0100",
+          "delay": 0,
+          "platform": "A",
+          "prognosis": {
+            "arrival": "2026-12-24T10:25:00+0100",
+            "departure": "2026-12-24T10:25:00+0100"
+          }
+        },
+        {
+          "station": {
+            "name": "Genève, Petit-Saconnex"
+          },
+          "arrival": "2026-12-24T10:26:00+0100",
+          "departure": "2026-12-24T10:26:00+0100",
+          "delay": 0,
+          "platform": "W",
+          "prognosis": {
+            "arrival": "2026-12-24T10:26:00+0100",
+            "departure": "2026-12-24T10:26:00+0100"
+          }
+        },
+        {
+          "station": {
+            "name": "Genève, Moillebeau"
+          },
+          "arrival": "2026-12-24T10:27:00+0100",
+          "departure": "2026-12-24T10:27:00+0100",
+          "delay": 0,
+          "platform": "Y",
+          "prognosis": {
+            "arrival": "2026-12-24T10:27:00+0100",
+            "departure": "2026-12-24T10:27:00+0100"
+          }
+        },
+        {
+          "station": {
+            "name": "Genève, Trembley"
+          },
+          "arrival": "2026-12-24T10:29:00+0100",
+          "departure": "2026-12-24T10:29:00+0100",
+          "delay": 0,
+          "platform": "L",
+          "prognosis": {
+            "arrival": "2026-12-24T10:29:00+0100",
+            "departure": "2026-12-24T10:29:00+0100"
+          }
+        },
+        {
+          "station": {
+            "name": "Genève, Mervelet"
+          },
+          "arrival": "2026-12-24T10:30:00+0100",
+          "departure": "2026-12-24T10:30:00+0100",
+          "delay": 0,
+          "platform": "R",
+          "prognosis": {
+            "arrival": "2026-12-24T10:30:00+0100",
+            "departure": "2026-12-24T10:30:00+0100"
+          }
+        },
+        {
+          "station": {
+            "name": "Genève, Collège Rousseau"
+          },
+          "arrival": "2026-12-24T10:30:00+0100",
+          "departure": "2026-12-24T10:30:00+0100",
+          "delay": 0,
+          "platform": "G",
+          "prognosis": {
+            "arrival": "2026-12-24T10:30:00+0100",
+            "departure": "2026-12-24T10:30:00+0100"
+          }
+        },
+        {
+          "station": {
+            "name": "Vernier, Bouchet"
+          },
+          "arrival": "2026-12-24T10:32:00+0100",
+          "departure": "2026-12-24T10:32:00+0100",
+          "delay": 0,
+          "platform": "E",
+          "prognosis": {
+            "arrival": "2026-12-24T10:32:00+0100",
+            "departure": "2026-12-24T10:32:00+0100"
+          }
+        },
+        {
+          "station": {
+            "name": "Genève, Franchises"
+          },
+          "arrival": "2026-12-24T10:33:00+0100",
+          "departure": "2026-12-24T10:33:00+0100",
+          "delay": 0,
+          "platform": "J",
+          "prognosis": {
+            "arrival": "2026-12-24T10:33:00+0100",
+            "departure": "2026-12-24T10:33:00+0100"
+          }
+        },
+        {
+          "station": {
+            "name": "Genève, Les Ouches"
+          },
+          "arrival": "2026-12-24T10:35:00+0100",
+          "departure": "2026-12-24T10:35:00+0100",
+          "delay": 0,
+          "platform": "R",
+          "prognosis": {
+            "arrival": "2026-12-24T10:35:00+0100",
+            "departure": "2026-12-24T10:35:00+0100"
+          }
+        },
+        {
+          "station": {
+            "name": "Vernier, Châtelaine"
+          },
+          "arrival": "2026-12-24T10:36:00+0100",
+          "departure": "2026-12-24T10:36:00+0100",
+          "delay": 1,
+          "platform": "T",
+          "prognosis": {
+            "arrival": "2026-12-24T10:37:00+0100",
+            "departure": "2026-12-24T10:37:00+0100"
+          }
+        },
+        {
+          "station": {
+            "name": "Vernier, Avenue de l'Ain"
+          },
+          "arrival": "2026-12-24T10:38:00+0100",
+          "departure": "2026-12-24T10:38:00+0100",
+          "delay": 1,
+          "platform": "C",
+          "prognosis": {
+            "arrival": "2026-12-24T10:39:00+0100",
+            "departure": "2026-12-24T10:39:00+0100"
+          }
+        },
+        {
+          "station": {
+            "name": "Petit-Lancy, Chemin du Bac"
+          },
+          "arrival": "2026-12-24T10:41:00+0100",
+          "departure": "2026-12-24T10:41:00+0100",
+          "delay": 0,
+          "platform": "O",
+          "prognosis": {
+            "arrival": "2026-12-24T10:41:00+0100",
+            "departure": "2026-12-24T10:41:00+0100"
+          }
+        },
+        {
+          "station": {
+            "name": "Petit-Lancy, Bossons"
+          },
+          "arrival": "2026-12-24T10:43:00+0100",
+          "departure": "2026-12-24T10:43:00+0100",
+          "delay": 0,
+          "platform": "G",
+          "prognosis": {
+            "arrival": "2026-12-24T10:43:00+0100",
+            "departure": "2026-12-24T10:43:00+0100"
+          }
+        },
+        {
+          "station": {
+            "name": "Petit-Lancy, Les Esserts"
+          },
+          "arrival": "2026-12-24T10:44:00+0100",
+          "departure": "2026-12-24T10:44:00+0100",
+          "delay": 0,
+          "platform": "E",
+          "prognosis": {
+            "arrival": "2026-12-24T10:44:00+0100",
+            "departure": "2026-12-24T10:44:00+0100"
+          }
+        },
+        {
+          "station": {
+            "name": "Petit-Lancy, Pré-Monnard"
+          },
+          "arrival": "2026-12-24T10:45:00+0100",
+          "departure": "2026-12-24T10:45:00+0100",
+          "delay": 0,
+          "platform": "O",
+          "prognosis": {
+            "arrival": "2026-12-24T10:45:00+0100",
+            "departure": "2026-12-24T10:45:00+0100"
+          }
+        },
+        {
+          "station": {
+            "name": "Grand-Lancy, Place du 1er-Août"
+          },
+          "arrival": "2026-12-24T10:47:00+0100",
+          "departure": "2026-12-24T10:47:00+0100",
+          "delay": 0,
+          "platform": "J",
+          "prognosis": {
+            "arrival": "2026-12-24T10:47:00+0100",
+            "departure": "2026-12-24T10:47:00+0100"
+          }
+        },
+        {
+          "station": {
+            "name": "Grand-Lancy, Lancy Piscine"
+          },
+          "arrival": "2026-12-24T10:48:00+0100",
+          "departure": "2026-12-24T10:48:00+0100",
+          "delay": 0,
+          "platform": "V",
+          "prognosis": {
+            "arrival": "2026-12-24T10:48:00+0100",
+            "departure": "2026-12-24T10:48:00+0100"
+          }
+        },
+        {
+          "station": {
+            "name": "Grand-Lancy, Palettes"
+          },
+          "arrival": "2026-12-24T10:49:00+0100",
+          "departure": "2026-12-24T10:49:00+0100",
+          "delay": 0,
+          "platform": "D",
+          "prognosis": {
+            "arrival": "2026-12-24T10:49:00+0100",
+            "departure": "2026-12-24T10:49:00+0100"
+          }
+        },
+        {
+          "station": {
+            "name": "Grand-Lancy, Pontets"
+          },
+          "arrival": "2026-12-24T10:50:00+0100",
+          "departure": "2026-12-24T10:50:00+0100",
+          "delay": 0,
+          "platform": "L",
+          "prognosis": {
+            "arrival": "2026-12-24T10:50:00+0100",
+            "departure": "2026-12-24T10:50:00+0100"
+          }
+        },
+        {
+          "station": {
+            "name": "Lancy-Bachet, gare"
+          },
+          "arrival": "2026-12-24T10:53:00+0100",
+          "departure": "2026-12-24T10:53:00+0100",
+          "delay": 0,
+          "platform": "G",
+          "prognosis": {
+            "arrival": "2026-12-24T10:53:00+0100",
+            "departure": "2026-12-24T10:53:00+0100"
+          }
+        },
+        {
+          "station": {
+            "name": "Grand-Lancy, Stade de Genève"
+          },
+          "arrival": "2026-12-24T10:55:00+0100",
+          "departure": "2026-12-24T10:55:00+0100",
+          "delay": 0,
+          "platform": "X",
+          "prognosis": {
+            "arrival": "2026-12-24T10:55:00+0100",
+            "departure": "2026-12-24T10:55:00+0100"
+          }
+        },
+        {
+          "station": {
+            "name": "Carouge GE, Tours"
+          },
+          "arrival": "2026-12-24T10:57:00+0100",
+          "departure": "2026-12-24T10:57:00+0100",
+          "delay": 0,
+          "platform": "H",
+          "prognosis": {
+            "arrival": "2026-12-24T10:57:00+0100",
+            "departure": "2026-12-24T10:57:00+0100"
+          }
+        },
+        {
+          "station": {
+            "name": "Carouge GE, Rondeau"
+          },
+          "arrival": "2026-12-24T10:58:00+0100",
+          "departure": null,
+          "delay": 1,
+          "platform": "D",
+          "prognosis": {
+            "arrival": "2026-12-24T10:59:00+0100",
+            "departure": null
+          }
+        }
+      ]
+    }
+  ]
+}

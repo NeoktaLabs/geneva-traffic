@@ -1,0 +1,263 @@
+{
+  "trips": [
+    {
+      "trip": {
+        "id": ".ojp-92-10-H.1.TA.869.j27",
+        "date": "2026-12-24"
+      },
+      "number": "10",
+      "operator": "TPG",
+      "to": "Genève-Aéroport, Terminal",
+      "cancelled": false,
+      "passList": [
+        {
+          "station": {
+            "name": "Genève, Rive"
+          },
+          "arrival": null,
+          "departure": "2026-12-24T10:04:00+0100",
+          "delay": 0,
+          "platform": "H",
+          "prognosis": {
+            "arrival": null,
+            "departure": "2026-12-24T10:04:00+0100"
+          }
+        },
+        {
+          "station": {
+            "name": "Genève, Place des Eaux-Vives"
+          },
+          "arrival": "2026-12-24T10:07:00+0100",
+          "departure": "2026-12-24T10:07:00+0100",
+          "delay": 1,
+          "platform": "O",
+          "prognosis": {
+            "arrival": "2026-12-24T10:07:00+0100",
+            "departure": "2026-12-24T10:08:00+0100"
+          }
+        },
+        {
+          "station": {
+            "name": "Genève, Métropole"
+          },
+          "arrival": "2026-12-24T10:09:00+0100",
+          "departure": "2026-12-24T10:09:00+0100",
+          "delay": 0,
+          "platform": "M",
+          "prognosis": {
+            "arrival": "2026-12-24T10:09:00+0100",
+            "departure": "2026-12-24T10:09:00+0100"
+          }
+        },
+        {
+          "station": {
+            "name": "Genève, Molard"
+          },
+          "arrival": "2026-12-24T10:10:00+0100",
+          "departure": "2026-12-24T10:10:00+0100",
+          "delay": 3,
+          "platform": "W",
+          "prognosis": {
+            "arrival": "2026-12-24T10:12:00+0100",
+            "departure": "2026-12-24T10:13:00+0100"
+          }
+        },
+        {
+          "station": {
+            "name": "Genève, Bel-Air"
+          },
+          "arrival": "2026-12-24T10:13:00+0100",
+          "departure": "2026-12-24T10:13:00+0100",
+          "delay": 2,
+          "platform": "C",
+          "prognosis": {
+            "arrival": "2026-12-24T10:15:00+0100",
+            "departure": "2026-12-24T10:15:00+0100"
+          }
+        },
+        {
+          "station": {
+            "name": "Genève, Coutance"
+          },
+          "arrival": "2026-12-24T10:15:00+0100",
+          "departure": "2026-12-24T10:15:00+0100",
+          "delay": 1,
+          "platform": "X",
+          "prognosis": {
+            "arrival": "2026-12-24T10:16:00+0100",
+            "departure": "2026-12-24T10:16:00+0100"
+          }
+        },
+        {
+          "station": {
+            "name": "Genève, gare Cornavin"
+          },
+          "arrival": "2026-12-24T10:17:00+0100",
+          "departure": "2026-12-24T10:17:00+0100",
+          "delay": 2,
+          "platform": "K",
+          "prognosis": {
+            "arrival": "2026-12-24T10:18:00+0100",
+            "departure": "2026-12-24T10:19:00+0100"
+          }
+        },
+        {
+          "station": {
+            "name": "Genève, Prairie"
+          },
+          "arrival": "2026-12-24T10:19:00+0100",
+          "departure": "2026-12-24T10:19:00+0100",
+          "delay": 2,
+          "platform": "O",
+          "prognosis": {
+            "arrival": "2026-12-24T10:20:00+0100",
+            "departure": "2026-12-24T10:21:00+0100"
+          }
+        },
+        {
+          "station": {
+            "name": "Genève, Dôle"
+          },
+          "arrival": "2026-12-24T10:20:00+0100",
+          "departure": "2026-12-24T10:20:00+0100",
+          "delay": 3,
+          "platform": "R",
+          "prognosis": {
+            "arrival": "2026-12-24T10:22:00+0100",
+            "departure": "2026-12-24T10:23:00+0100"
+          }
+        },
+        {
+          "station": {
+            "name": "Genève, Charmilles"
+          },
+          "arrival": "2026-12-24T10:22:00+0100",
+          "departure": "2026-12-24T10:22:00+0100",
+          "delay": 2,
+          "platform": "U",
+          "prognosis": {
+            "arrival": "2026-12-24T10:24:00+0100",
+            "departure": "2026-12-24T10:24:00+0100"
+          }
+        },
+        {
+          "station": {
+            "name": "Genève, Guye"
+          },
+          "arrival": "2026-12-24T10:23:00+0100",
+          "departure": "2026-12-24T10:23:00+0100",
+          "delay": 3,
+          "platform": "G",
+          "prognosis": {
+            "arrival": "2026-12-24T10:26:00+0100",
+            "departure": "2026-12-24T10:26:00+0100"
+          }
+        },
+        {
+          "station": {
+            "name": "Genève, Franchises"
+          },
+          "arrival": "2026-12-24T10:26:00+0100",
+          "departure": "2026-12-24T10:26:00+0100",
+          "delay": 3,
+          "platform": "I",
+          "prognosis": {
+            "arrival": "2026-12-24T10:29:00+0100",
+            "departure": "2026-12-24T10:29:00+0100"
+          }
+        },
+        {
+          "station": {
+            "name": "Vernier, Bouchet"
+          },
+          "arrival": "2026-12-24T10:28:00+0100",
+          "departure": "2026-12-24T10:28:00+0100",
+          "delay": 3,
+          "platform": "C",
+          "prognosis": {
+            "arrival": "2026-12-24T10:31:00+0100",
+            "departure": "2026-12-24T10:31:00+0100"
+          }
+        },
+        {
+          "station": {
+            "name": "Vernier, Balexert-Pailly"
+          },
+          "arrival": "2026-12-24T10:30:00+0100",
+          "departure": "2026-12-24T10:30:00+0100",
+          "delay": 2,
+          "platform": "U",
+          "prognosis": {
+            "arrival": "2026-12-24T10:32:00+0100",
+            "departure": "2026-12-24T10:32:00+0100"
+          }
+        },
+        {
+          "station": {
+            "name": "Vernier, Avanchets-Casaï"
+          },
+          "arrival": "2026-12-24T10:31:00+0100",
+          "departure": "2026-12-24T10:31:00+0100",
+          "delay": 2,
+          "platform": "M",
+          "prognosis": {
+            "arrival": "2026-12-24T10:33:00+0100",
+            "departure": "2026-12-24T10:33:00+0100"
+          }
+        },
+        {
+          "station": {
+            "name": "Meyrin, De-Joinville"
+          },
+          "arrival": "2026-12-24T10:32:00+0100",
+          "departure": "2026-12-24T10:32:00+0100",
+          "delay": 3,
+          "platform": "K",
+          "prognosis": {
+            "arrival": "2026-12-24T10:35:00+0100",
+            "departure": "2026-12-24T10:35:00+0100"
+          }
+        },
+        {
+          "station": {
+            "name": "Genève-Aéroport, Tour-Contrôle"
+          },
+          "arrival": "2026-12-24T10:35:00+0100",
+          "departure": "2026-12-24T10:35:00+0100",
+          "delay": 2,
+          "platform": "W",
+          "prognosis": {
+            "arrival": "2026-12-24T10:37:00+0100",
+            "departure": "2026-12-24T10:37:00+0100"
+          }
+        },
+        {
+          "station": {
+            "name": "Genève-Aéroport, WTC"
+          },
+          "arrival": "2026-12-24T10:35:00+0100",
+          "departure": "2026-12-24T10:35:00+0100",
+          "delay": 3,
+          "platform": "U",
+          "prognosis": {
+            "arrival": "2026-12-24T10:38:00+0100",
+            "departure": "2026-12-24T10:38:00+0100"
+          }
+        },
+        {
+          "station": {
+            "name": "Genève-Aéroport, Terminal"
+          },
+          "arrival": "2026-12-24T10:37:00+0100",
+          "departure": null,
+          "delay": 2,
+          "platform": "A",
+          "prognosis": {
+            "arrival": "2026-12-24T10:39:00+0100",
+            "departure": null
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,81 @@
+// Heures en minutes depuis minuit à Genève, y compris les heures GTFS au-delà de 24 h.
+function createSchedule(route) {
+  const {start,end,trips,calendars,patterns,segments,stops} = route;
+  const local = new Intl.DateTimeFormat('fr-CH',{
+    timeZone:'Europe/Zurich', hourCycle:'h23', year:'numeric', month:'2-digit',
+    day:'2-digit', hour:'2-digit', minute:'2-digit', second:'2-digit'
+  });
+  function now(instant=new Date()) {
+    const parts=Object.fromEntries(local.formatToParts(instant).map(p=>[p.type,p.value]));
+    return parts.year+'-'+parts.month+'-'+parts.day+'T'+parts.hour+':'+parts.minute+':'+parts.second;
+  }
+  const time = value => {
+    const m = (Math.floor(value+1e-8)%1440+1440)%1440;
+    return [Math.floor(m/60),m%60].map(n=>String(n).padStart(2,'0')).join(':');
+  };
+  const short = name => name==='Genève-Aéroport, Terminal' ? 'Aéroport' :
+    name==='Genève-Sécheron, gare'?'Sécheron, gare':
+    name==='Lancy-Bachet, gare'?'Lancy-Bachet, gare':
+    name.replace(/^.*?, /,'').replace('gare Cornavin','Cornavin');
+  const entries = Object.entries(trips);
+  const main = [0,1].map(dir => {
+    const counts = patterns.map(()=>0);
+    for (const [,t] of entries) if (t.direction===dir) counts[t.pattern]++;
+    return patterns[counts.indexOf(Math.max(...counts))];
+  });
+  function day(date,dir) {
+    const index = (Date.parse(date)-Date.parse(start))/86400000;
+    const runs = [];
+    if (!Number.isInteger(index)) return runs;
+    const serviceDays = [-1,0,1].map(offset=>
+      new Date(Date.parse(date)+offset*86400000).toISOString().slice(0,10));
+    for (const [id,t] of entries) {
+      if (dir!==null && t.direction!==dir) continue;
+      for (const offset of [-1,0,1]) {
+        if (calendars[t.service][index+offset]!=='1') continue;
+        const shift = offset*1440;
+        const begin = shift+t.times[0][1], finish = shift+t.times.at(-1)[0];
+        if (finish<0 || begin>=2880) continue;
+        const serviceDate=serviceDays[offset+1];
+        runs.push({...t,id,serviceDate,key:id+'/'+serviceDate,pattern:patterns[t.pattern],shift,begin,finish});
+      }
+    }
+    return runs.sort((a,b)=>a.begin-b.begin);
+  }
+  for (const segment of segments) {
+    let total = 0;
+    segment.lengths = segment.path.map(([x,y],i,path)=>{
+      if (i) total += Math.hypot(x-path[i-1][0], y-path[i-1][1]);
+      return total;
+    });
+  }
+  function locate(run,minute) {
+    if (run.cancelled || minute<run.begin || minute>=run.finish) return null;
+    const m = minute-run.shift;
+    // En cas d'horaires identiques, passer directement au dernier arrêt de la minute.
+    const next = run.times.findIndex(([arrival])=>arrival>m);
+    const depart = run.times[next-1][1], arrive = run.times[next][0];
+    const {path,lengths} = segments[run.pattern.links[next-1]];
+    const d = Math.max(0,(m-depart)/(arrive-depart))*lengths.at(-1);
+    const i = lengths.findIndex((len,j)=>j>0 && len>=d);
+    const fraction = (d-lengths[i-1])/(lengths[i]-lengths[i-1]);
+    const xy = path[i].map((x,j)=>path[i-1][j]+(x-path[i-1][j])*fraction);
+    // Tangente lissée sur quelques dizaines de mètres, dans l’ordre des arrêts.
+    let from=i-1, to=i;
+    while (from>0 && lengths[from]>d-24) from--;
+    while (to<path.length-1 && lengths[to]<d+24) to++;
+    const bearing=Math.atan2(path[to][1]-path[from][1],path[to][0]-path[from][0]);
+    return {run,next,xy,bearing,waiting:m<depart};
+  }
+  function departures(runs,name,minute) {
+    const result = [];
+    for (const run of runs) {
+      const i = run.pattern.ids.findIndex(id=>stops[id].name===name);
+      if (i<0 || i===run.times.length-1 || !run.times[i][2]) continue;
+      const at = run.times[i][1]+run.shift;
+      if (at>=minute && at<2880) result.push({at,run,index:i,stop:stops[run.pattern.ids[i]]});
+    }
+    return result.sort((a,b)=>a.at-b.at);
+  }
+  return {start,end,now,time,short,main,day,locate,departures};
+}

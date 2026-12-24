@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="fr-CH">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Geneva Transit · Ligne 22</title>
+  <link rel="stylesheet" href="styles.css">
+  <script defer src="data/geneva.js"></script>
+  <script defer src="data/line10.js"></script>
+  <script defer src="data/line22.js"></script>
+  <script defer src="schedule.js"></script>
+  <script defer src="realtime.js"></script>
+  <script defer src="map.js"></script>
+  <script defer src="line.js"></script>
+</head>
+<body>
+<div id="genevaTransitFlat">
+  <main class="window">
+    <div class="bar">
+      <div class="brand"><div class="brandmark" aria-hidden="true">G↗</div><div><h2>Geneva Transit</h2><div class="sub" id="lineTitle"></div></div></div>
+      <div class="simulation"><button class="control" id="feed" aria-pressed="true" aria-label="Prévisions en temps réel"><span class="dot"></span><span id="feedLabel">Prévisions…</span></button><a class="control" href="demo.html">Simulation</a></div>
+    </div>
+    <div class="toolbar">
+      <div class="routes">
+        <select id="line" aria-label="Choisir une ligne">
+          <option value="22">Ligne 22</option>
+          <option value="10">Ligne 10</option>
+        </select>
+        <div class="filters" role="group" aria-label="Sens de circulation">
+          <button class="filter" data-dir="both">Deux sens</button>
+          <button class="filter" data-dir="0"></button>
+          <button class="filter" data-dir="1"></button>
+        </div>
+      </div>
+      <div class="tools">
+        <label class="sub" for="when">Heure de Genève</label>
+        <input id="when" type="datetime-local">
+        <button id="now" class="control">Maintenant</button>
+      </div>
+    </div>
+    <div class="body">
+      <div class="map geographic" id="map" role="region" aria-label="Carte de Genève. Flèches pour déplacer, plus et moins pour zoomer." tabindex="0">
+        <canvas aria-hidden="true"></canvas>
+        <div id="stations"></div>
+        <div id="buses"></div>
+        <div class="maptop"><span class="dot"></span><strong id="count"></strong><span id="clock"></span></div>
+        <div class="zoom">
+          <button id="plus" aria-label="Zoom avant">+</button>
+          <button id="minus" aria-label="Zoom arrière">−</button>
+          <button id="fit" aria-label="Recentrer la ligne" title="Recentrer la ligne">⌖</button>
+        </div>
+        <div class="scale" id="scale"></div>
+      </div>
+      <aside class="side timetable" aria-label="Détails de la ligne">
+        <div class="selectedrow"><div class="linebadge" id="badge"></div><div><strong id="title"></strong><div class="sub" id="direction"></div></div></div>
+        <div>
+          <div id="summary" class="next"></div>
+          <div id="forecast" class="sub"></div>
+        </div>
+        <div>
+          <label for="stop" class="sub">Consulter un arrêt</label>
+          <select id="stop"></select>
+        </div>
+        <div id="board">
+          <strong id="boardTitle"></strong>
+          <div id="rows"></div>
+        </div>
+        <div class="detail" id="note"></div>
+      </aside>
+    </div>
+    <div class="foot">
+      <span class="legend"><span class="vehicle-glyph bus" style="--vehicle-color:#087b7c;transform:scale(.65);margin:-4px" aria-hidden="true"><span class="vehicle-body"></span><span class="vehicle-feet"></span></span> Position estimée · sans GPS</span>
+      <span class="legend"><span class="station-key"></span> Arrêt</span>
+      <span class="legend" id="headingKey"><span aria-hidden="true">➤</span> Sens de circulation</span>
+      <span class="legend" id="approx"><span class="dash"></span> Tracé reconstitué</span>
+      <details><summary>Sources et limites</summary>
+        <p>Données <a href="https://sitg.ge.ch/ressources/fonds-de-plan">SITG</a> extraites le 24.12.2026. Plan recadré et restylé, <a href="https://sitg.ge.ch/jeudonnees/tpg-lignes">tracés TPG</a> assemblés et raccordés aux quais. Via Servette et depuis Jonction, les pointillés suivent les lignes 14 et 2 à titre indicatif.</p>
+        <p>Arrêts et horaires TPG extraits de <a href="https://data.opentransportdata.swiss/fr/dataset/timetable-2027-gtfs2020">opentransportdata.swiss</a> (GTFS du 19.12.2026, du 13.12.2026 au 11.12.2027). Les positions sont interpolées entre les arrêts, sans relevé GPS.</p>
+        <p>Prévisions et retards via <a href="https://transport.opendata.ch/docs.html#trip">transport.opendata.ch</a>. En mode « Maintenant », le bouton en haut permet de couper ou de réactiver les mises à jour. Les passages sans prévision utilisent l’horaire local. Une prévision peut changer sans que le bus ait fait demi-tour ou se soit arrêté.</p>
+      </details>
+    </div>
+  </main>
+</div>
+</body>
+</html>
