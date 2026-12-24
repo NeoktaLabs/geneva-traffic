@@ -30,7 +30,22 @@
   <div id="dock">
     <header class="card">
       <div class="brand">
-        <div class="brandmark" aria-hidden="true">G↗</div>
+        <svg class="brandmark" viewBox="0 0 48 48" aria-hidden="true">
+          <path fill="#55b980" d="M24 11Q11 12 12 2Q22 1 24 11"/>
+          <path fill="#16896d" d="M23 12Q24 0 36 1Q36 11 23 12"/>
+          <g fill="#204856">
+            <rect x="10" y="36" width="7" height="10" rx="3"/>
+            <rect x="31" y="36" width="7" height="10" rx="3"/>
+          </g>
+          <rect x="2" y="21" width="44" height="9" rx="4" fill="#128175"/>
+          <rect x="6" y="9" width="36" height="33" rx="10" fill="#19a394"/>
+          <rect x="18" y="11" width="12" height="3" rx="1.5" fill="#ffe08d"/>
+          <rect x="10" y="16" width="28" height="16" rx="6" fill="#fff9e7"/>
+          <g fill="#233e50"><circle cx="17" cy="23" r="2"/><circle cx="31" cy="23" r="2"/></g>
+          <path d="M21.5 26q2.5 3.2 5 0" stroke="#233e50" stroke-width="1.8" fill="none"/>
+          <g fill="#ffa793"><ellipse cx="14.5" cy="27" rx="2.5" ry="1.5"/><ellipse cx="33.5" cy="27" rx="2.5" ry="1.5"/></g>
+          <g fill="#ffeb98"><circle cx="14" cy="36.5" r="2.3"/><circle cx="34" cy="36.5" r="2.3"/></g>
+        </svg>
         <h1>Geneva Transit</h1>
         <button id="info" aria-label="État du réseau et informations"><span class="dot"></span><span id="feedLabel">Horaires</span></button>
       </div>
@@ -76,7 +91,7 @@
     <button class="close" aria-label="Fermer les informations">×</button>
     <h2>À propos de la carte</h2>
     <p id="coverage"></p>
-    <p>Les bus des lignes 1, 10, 11, 22 et 25 sont placés selon les prévisions de passage ou l’horaire, sans GPS embarqué. Les flèches indiquent le sens. Les pointillés signalent un parcours approximatif.</p>
+    <p>Les bus des lignes 1, 10, 11, 22 et 25 sont placés selon les prévisions de passage ou l’horaire, sans GPS embarqué. Au terminus, un départ incertain peut rester masqué pendant le premier tronçon. Les flèches indiquent le sens. Les pointillés signalent un parcours approximatif.</p>
     <p>Les départs et trajets en ligne incluent aussi les autres lignes. Les horaires peuvent changer. Votre position reste sur votre appareil. La recherche transmet uniquement les identifiants des arrêts ou des courses.</p>
     <p>Horaires <a href="https://data.opentransportdata.swiss/fr/dataset/timetable-2027-gtfs2020">opentransportdata.swiss</a> du 19.12.2026, prévisions et trajets via <a href="https://transport.opendata.ch/docs.html">transport.opendata.ch</a>. Données <a href="https://sitg.ge.ch/ressources/fonds-de-plan">SITG</a> du 24.12.2026, plan recadré et restylé, tracés TPG réassemblés.</p>
     <button id="feed" class="action">Désactiver les prévisions</button>

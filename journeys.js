@@ -26,7 +26,7 @@ function createJourneys(stations,clock,request=fetch) {
   async function api(method,params) {
     const url='https://transport.opendata.ch/v1/'+method+'?'+new URLSearchParams(params);
     const old=cache.get(url);
-    if(old && Date.now()-old.time<45000) return old.promise;
+    if(old && Date.now()-old.time<(method==='stationboard'?20000:45000)) return old.promise;
     const promise=request(url,{credentials:'omit',referrerPolicy:'no-referrer',cache:'no-store',signal:AbortSignal.timeout(10000)})
       .then(r=>{if(!r.ok) throw Error('HTTP '+r.status);return r.json()});
     cache.set(url,{time:Date.now(),promise});
@@ -39,15 +39,15 @@ function createJourneys(stations,clock,request=fetch) {
     const estimate=parse(stop?.prognosis?.[field]);
     const delay=Number.isFinite(estimate) && Number.isFinite(planned)?Math.round((estimate-planned)/60000):
       Number.isFinite(stop?.delay)?stop.delay:null;
-    return {at:Number.isFinite(estimate)?estimate:planned+(delay||0)*60000,delay};
+    return {at:Number.isFinite(estimate)?estimate:planned+(delay||0)*60000,delay,planned};
   }
   const hhmm=at=>clock.now(new Date(at)).slice(11,16);
   async function board(stop) {
     const data=await api('stationboard',{id:stop.id,limit:18});
     if(String(data.station?.id)!==stop.id || !Array.isArray(data.stationboard)) throw Error('Arrêt indisponible');
     return data.stationboard.filter(row=>!row.cancelled).map(row=>{
-      const {at,delay}=timing(row.stop,'departure');
-      return {number:String(row.number||row.category),destination:row.to,
+      const {at,delay,planned}=timing(row.stop,'departure');
+      return {number:String(row.number||row.category),destination:row.to,trip:row.trip,operator:row.operator,planned,
         platform:row.stop.prognosis?.platform || row.stop.platform,at,delay};
     }).filter(d=>Number.isFinite(d.at)).sort((a,b)=>a.at-b.at);
   }

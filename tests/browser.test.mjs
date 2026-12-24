@@ -188,3 +188,38 @@ test('Localisation refusée, recherche et accès à un arrêt en périphérie',a
   await stop.click();
   assert.ok(await page.isVisible('#details'));
 });
+
+test('Jardin Botanique · le tableau retarde le 22 malgré une course encore à l’heure',async t=>{
+  const page=await browser.newPage({viewport:{width:390,height:844}});
+  t.after(()=>page.close());
+  page.setDefaultTimeout(5000);
+  const {readFileSync}=await import('node:fs');
+  const data=JSON.parse(readFileSync('tests/fixtures/trip-22-230.json','utf8'));
+  const trip=data.trips[0];
+  const stop=structuredClone(trip.passList[0]);
+  trip.passList[0].prognosis.departure=stop.departure;
+  trip.passList[0].delay=0;
+  const requests=[];
+  await page.route(/^https:/,route=>{
+    const url=new URL(route.request().url());
+    const id=url.searchParams.get('id');
+    requests.push(id);
+    const headers={'Access-Control-Allow-Origin':'*'};
+    const json=id==='8592843'?{station:{id},stationboard:[{...trip,stop}]}:
+      id===trip.trip.id?data:{trips:[]};
+    return route.fulfill({headers,json});
+  });
+  await page.clock.setFixedTime(new Date('2026-12-24T10:32:20Z'));
+  await page.goto(pathToFileURL('index.html').href+'?ligne=22');
+  const early=page.locator('.marker[title*="Sécheron, gare"]');
+  assert.equal(await early.count(),0);
+  await page.waitForFunction(()=>document.getElementById('coverage').textContent.includes('en attente'));
+  await page.fill('#search','Jardin Botanique');
+  await page.press('#search','Enter');
+  await page.waitForSelector('#rows :text("11:34")');
+  assert.match(await page.innerText('#rows'),/Rondeau.*\+2 min/s);
+  await page.waitForTimeout(1150);
+  assert.ok(requests.includes(trip.trip.id));
+  assert.equal(requests.filter(id=>id==='8592843').length,1);
+  assert.equal(await early.count(),0);
+});

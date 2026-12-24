@@ -1,16 +1,20 @@
 (() => {
   const $=id=>document.getElementById(id);
   const routes=[line1,line10,line11,line22,line25];
-  const colors=['#3465af','#077e77','#b85127','#7551b3','#a53568'];
+  const colors=['#436ac7','#048373','#c6562a','#8654bc','#bd3a73'];
   const pool={running:0,retryAt:0};
   routes.forEach((r,i)=>{
     r.color=colors[i];
     r.schedule=createSchedule(r);
-    r.feed=createRealtime(r,r.schedule,pool).create();
     r.planned=r.runs=[];
   });
   const clock=line22.schedule, {time,short}=clock;
   const journeys=createJourneys(geneva.stations,clock);
+  const stations=new Map(geneva.stations.map(s=>[s.name,s]));
+  for(const route of routes) {
+    route.feed=createRealtime(route,route.schedule,pool).create(fetch,Date.now,
+      name=>journeys.board(stations.get(name)));
+  }
   const query=new URLSearchParams(location.search).get('ligne');
   let filter=routes.find(r=>r.number===query) || null;
   let active=[],choice=null,position=null,tracking=null,date='',minute=0,enabled=true,turn=0;
@@ -65,7 +69,7 @@
   for(const r of [null,...routes]) {
     const b=el('button',r?.number||'Toutes');
     b.dataset.line=r?.number||'all';
-    b.style.setProperty('--color',r?.color||'#16413f');
+    b.style.setProperty('--color',r?.color||'#235c62');
     b.setAttribute('aria-label',r?'Ligne '+r.number:'Toutes les lignes');
     b.onclick=()=>selectRoute(r);
     $('lines').append(b);
@@ -109,7 +113,7 @@
     $('note').textContent=run.received?'Prévisions reçues à '+clock.now(run.received).slice(11):'Position estimée selon l’horaire théorique.';
   }
   async function refreshBoard(stop) {
-    if(!online() || loading || Date.now()-boardAt<45000 || document.hidden) return;
+    if(!online() || loading || Date.now()-boardAt<20000 || document.hidden) return;
     const token=choice;
     loading=true;
     boardAt=Date.now();
@@ -188,7 +192,7 @@
     active=[];
     let pending=false;
     for(const r of ordered) {
-      const state=online()?r.feed.read(r.planned,minute,'',!document.hidden):{runs:r.planned};
+      const state=enabled?r.feed.read(r.planned,minute,'',online() && !document.hidden):{runs:r.planned};
       r.runs=state.runs;
       pending ||= state.loading;
       for(const run of r.runs) {
@@ -197,10 +201,12 @@
       }
     }
     active.sort((a,b)=>a.run.key.localeCompare(b.run.key));
+    const uncertain=shown.reduce((n,r)=>n+r.runs.filter(run=>run.departureUncertain).length,0);
     const covered=active.filter(b=>b.run.changes).length;
-    $('info').classList.toggle('connected',covered>0);
+    $('info').classList.toggle('connected',online() && covered>0);
     $('feedLabel').textContent=!navigator.onLine?'Hors ligne':covered?(covered===active.length?'En direct':'Direct partiel'):pending?'Connexion…':'Horaires';
     $('coverage').textContent=covered+' sur '+active.length+' bus avec prévisions récentes. Les autres suivent l’horaire théorique.';
+    if(uncertain) $('coverage').textContent+=' '+uncertain+(uncertain===1?' départ en attente.':' départs en attente.');
     $('count').textContent=active.length+' bus';
     if(date<clock.start || date>clock.end) $('count').textContent='Horaires à renouveler';
     for(const [key,b] of markers) if(!active.some(v=>v.run.key===key)) {b.remove();markers.delete(key)}
@@ -219,7 +225,7 @@
     if(choice?.key) {
       const bus=active.find(b=>b.run.key===choice.key);
       if(bus) showBus(bus);
-      else {close();notice('Cette course ne circule plus.')}
+      else {close();notice('Position momentanément indisponible.')}
     } else if(choice?.stop) {
       refreshBoard(choice.stop);
       showBoard(choice.stop);

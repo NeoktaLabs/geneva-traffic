@@ -51,7 +51,7 @@ function createSchedule(route) {
     });
   }
   function locate(run,minute) {
-    if (run.cancelled || minute<run.begin || minute>=run.finish) return null;
+    if (run.cancelled || run.departureUncertain || minute<run.begin || minute>=run.finish) return null;
     const m = minute-run.shift;
     // En cas d'horaires identiques, passer directement au dernier arrêt de la minute.
     const next = run.times.findIndex(([arrival])=>arrival>m);
