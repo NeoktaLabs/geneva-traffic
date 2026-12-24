@@ -131,11 +131,11 @@ test('Jardin Botanique · une autre course, date ou destination ne bloque pas le
   assert.ok(read(694.15));
 });
 
-test('Jardin Botanique · horaire seul, attente pendant le premier tronçon',async()=>{
+test('Jardin Botanique · horaire seul, absence de position même après le premier tronçon',async()=>{
   const {read}=replay({trips:[]},[]);
   read(692.1);
   await tick();
   assert.equal(read(693.9),null);
   await tick();
-  assert.ok(read(694.1));
+  assert.equal(read(694.1),null);
 });

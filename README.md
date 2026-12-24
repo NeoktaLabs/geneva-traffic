@@ -1,6 +1,6 @@
 # Geneva Transit
 
-Carte indépendante des transports publics genevois. Elle montre les bus des lignes **1, 10, 11, 22 et 25** dans les deux sens. Chaque position est une estimation calculée à partir des heures de passage prévues ou, à défaut, des horaires publiés.
+Carte indépendante des transports publics genevois. Elle montre les bus des lignes **1, 10, 11, 22 et 25** dans les deux sens. Chaque position est une estimation entre deux arrêts. La carte n’a pas accès au GPS des véhicules.
 
 ## Utiliser la carte
 
@@ -9,7 +9,7 @@ Carte indépendante des transports publics genevois. Elle montre les bus des lig
 - **Suivre une ligne** — Choisir son numéro ou « Toutes ». La couleur et le numéro identifient la ligne. La petite flèche indique le sens de circulation. Toucher un bus affiche sa destination, ses prochains arrêts, les heures et les écarts prévus. Les liens directs acceptent par exemple `?ligne=22`.
 - **Voir les passages** — Toucher un point sur la carte ou rechercher l’un des 870 arrêts de l’extrait TPG, avec ou sans accents. Les arrêts des autres lignes apparaissent en zoomant. La fiche en ligne inclut les autres services disponibles à l’arrêt, même si la carte est filtrée.
 - **Préparer un trajet** — Ouvrir « Trajet » ou choisir « Partir d’ici » ou « Aller ici » dans une fiche. Sélectionner deux arrêts dans les suggestions. Le calculateur propose jusqu’à trois trajets avec durée, horaires, correspondances et marche selon les données disponibles.
-- **Comprendre le direct** — Toucher l’état du réseau pour connaître le nombre de bus avec prévisions, suspendre les requêtes ou accéder à la simulation fictive dans `demo.html`. « Direct partiel » indique que certains bus suivent encore l’horaire théorique.
+- **Comprendre le direct** — Toucher l’état du réseau pour connaître le nombre de bus avec prévisions, suspendre les requêtes ou accéder à la simulation fictive dans `demo.html`. « Prévisions » donne accès au nombre de courses en attente de données. « Passer aux horaires théoriques » permet de voir aussi les courses sans correction.
 
 ## Données et confidentialité
 
@@ -17,10 +17,10 @@ Le navigateur peut demander la permission de géolocalisation sur HTTPS ou sur u
 
 La [Transport API suisse](https://transport.opendata.ch/docs.html) est interrogée sans clé, cookies ni référent. Le service reçoit les informations réseau habituelles dont l’adresse IP. Le navigateur envoie les identifiants de course et la date de service pour les prévisions, ou les identifiants d’arrêts pour les départs et les trajets. Le texte saisi dans les champs est recherché localement.
 
-- `/v1/trip` fournit les heures prévues et retards. Deux requêtes de course au maximum sont simultanées pour l’ensemble des lignes. Priorité aux bus en circulation. Une course est relue environ toutes les 45 secondes, et jusqu’à toutes les 15 secondes près du départ. Les appels sont suspendus dans un onglet masqué. Les corrections expirent après 90 secondes. Une réponse HTTP 429 suspend les appels de course pendant au moins deux minutes.
+- `/v1/trip` fournit les heures prévues et retards. Deux requêtes de course au maximum sont simultanées pour l’ensemble des lignes. Priorité aux bus en circulation. Une course est relue environ toutes les 45 secondes, et jusqu’à toutes les 15 secondes près du départ, sur les deux derniers tronçons et pour le bus sélectionné. Les appels sont suspendus dans un onglet masqué. Les corrections expirent après 90 secondes. Une réponse HTTP 429 suspend les appels de course pendant au moins deux minutes.
 - `/v1/stationboard` fournit jusqu’à 18 départs pour l’arrêt choisi. Le tableau ouvert et les contrôles au terminus partagent un cache de 20 secondes par arrêt.
 - `/v1/connections` recherche les prochains trajets à partir des deux arrêts sélectionnés.
-- Sans connexion ou après désactivation des prévisions, une fois les fichiers chargés, seuls les horaires, départs et trajets directs des cinq lignes intégrées restent disponibles. L’ouverture du site distant nécessite une connexion. Le dossier complet permet aussi d’ouvrir `index.html` directement sur ordinateur.
+- À l’ouverture hors ligne ou après désactivation des prévisions, les cinq lignes intégrées utilisent les horaires locaux. Si la connexion se coupe en cours de consultation, la carte conserve le filtre sur les prévisions et masque les positions périmées. Les horaires et les trajets directs restent consultables. L’ouverture du site distant nécessite une connexion. Le dossier complet permet aussi d’ouvrir `index.html` directement sur ordinateur.
 
 ## Sources et limites
 
@@ -30,9 +30,11 @@ La [Transport API suisse](https://transport.opendata.ch/docs.html) est interrog�
 
 **Tracés.** Les [géométries TPG du SITG](https://sitg.ge.ch/jeudonnees/tpg-lignes) du 17 décembre 2026 sont réassemblées entre les quais dans l’ordre GTFS. La ligne 1 comprend les deux branches régulières. Les pointillés signalent les tronçons approximatifs, notamment les raccords directs entre deux arrêts et les passages de la ligne 10 reconstruits à partir des lignes 14 et 2.
 
-**Départ du terminus.** Avec les prévisions activées, la carte compare la course au tableau de départ du terminus. Elle vérifie l’identifiant, la date, la ligne, l’opérateur, la destination et l’heure théorique. Lorsqu’un retard est annoncé, elle retient l’heure la plus tardive. Pour afficher le premier tronçon, il faut une prévision de départ relue à partir de cette heure. Dans le doute, le pictogramme reste masqué pendant ce tronçon. La disparition du tableau ne suffit pas à prouver un départ. Une annonce de retard peut encore empêcher un départ prématuré si la connexion se coupe. Au-delà, les horaires locaux restent une estimation. Ce contrôle ne détecte pas un retard absent des deux sources.
+**Départ du terminus.** La carte compare la course au tableau du terminus par identifiant, date, ligne, opérateur, destination et heure théorique. Elle retient le départ le plus tardif annoncé. La disparition du tableau ne confirme pas le départ.
 
-**Positions.** Une course ne permet pas d’identifier un véhicule physique. Le calcul vérifie la date, l’opérateur, la ligne, la destination, la séquence des arrêts et les heures avant d’appliquer les prévisions. Une annulation reconnue retire le bus de la carte. La position avance à vitesse constante entre deux passages et tient compte des attentes. Les perturbations, déviations et courses ajoutées peuvent manquer. Des bus très proches peuvent être légèrement décalés à l’écran pour faciliter la sélection.
+**Filtre en ligne.** L’API peut renvoyer un retard nul partout avant même le départ. Pour limiter les faux départs, la carte attend au moins une heure corrigée différente de l’horaire sur la course, relue à partir de l’heure corrigée. Un simple retard prévu plus loin ne suffit pas. Ce critère ne prouve pas qu’un bus a démarré. Un bus ponctuel peut rester masqué pendant toute sa course. Les horaires restent disponibles dans les fiches des arrêts. Les tests de la ligne 25 rejouent les réponses pour les courses 239 et 575 du 24 décembre 2026 autour de midi à Perle du Lac et Jardin Botanique.
+
+**Positions.** Une course ne permet pas d’identifier un véhicule physique. Le calcul vérifie la date, l’opérateur, la ligne, la destination, la séquence des arrêts et les heures avant d’appliquer les prévisions. Une annulation reconnue retire le bus de la carte. La position avance à vitesse constante entre deux passages et tient compte des attentes. Les perturbations, déviations et courses ajoutées peuvent manquer. Sélectionner un bus met en évidence le tronçon estimé. Pour éviter de superposer les bus, la carte peut écarter les pictogrammes voisins. Le bus sélectionné reste centré sur sa position calculée.
 
 ## Développement et publication
 

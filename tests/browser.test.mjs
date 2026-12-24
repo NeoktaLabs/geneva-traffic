@@ -41,6 +41,7 @@ for (const width of [1250,390,320]) {
     await page.click('#lines [data-line="22"]');
     await page.locator('.marker:visible').first().click();
     assert.match(await text('#selection'),/Bus 22/);
+    assert.match(await text('#selection .segment'),/estimé/);
     assert.ok(await count('#rows .board-row')>0);
     await page.click('#details .close');
     await page.fill('#search','bouchet');
@@ -145,7 +146,7 @@ test('Prévisions, départs du réseau et correspondances, sans transmission de 
   await page.click('#fit');
   await page.locator('.marker[title*="Franchises à 10:29"]').click();
   assert.match(await page.innerText('#rows'),/\+3 min/);
-  assert.equal(await page.innerText('#feedLabel'),'Direct partiel');
+  assert.equal(await page.innerText('#feedLabel'),'Prévisions');
   await page.click('#info');
   await page.click('#feed');
   assert.match(await page.innerText('#note'),/théorique/);

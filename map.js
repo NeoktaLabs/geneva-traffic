@@ -17,6 +17,7 @@ function createMap(root, selectStop, short) {
   ];
   let width,height,cx,cy,scale,base,links=[],selected='',stations=[],vehicles=[],position=null;
   let zoomLimit=1,dirty=false,autoCenter=true;
+  let highlighted=null;
   const $=id=>document.getElementById(id);
   const mobile=()=>innerWidth<=760;
   const me=$('me');
@@ -104,6 +105,21 @@ function createMap(root, selectStop, short) {
       ctx.globalAlpha=.72;
       ctx.stroke();
     }
+    if(highlighted) {
+      const {route,run,next}=highlighted;
+      const part=route.segments[run.pattern.links[next-1]];
+      ctx.beginPath();
+      for(const p of part.path) ctx.lineTo(...p);
+      ctx.strokeStyle=route.color;
+      ctx.setLineDash([]);
+      ctx.lineWidth=19/scale;
+      ctx.globalAlpha=.21;
+      ctx.stroke();
+      ctx.lineWidth=5/scale;
+      ctx.globalAlpha=1;
+      if(part.source!==route.number) ctx.setLineDash([5/scale,6/scale]);
+      ctx.stroke();
+    }
     ctx.restore();
     drawLabels(color);
     placeVehicles();
@@ -113,18 +129,24 @@ function createMap(root, selectStop, short) {
   }
   function placeVehicles() {
     // Écarter légèrement les bus qui se croisent pour garder chaque bouton accessible.
-    const positions=vehicles.map(v=>screen(v.xy));
+    const anchors=vehicles.map(v=>screen(v.xy));
+    const positions=anchors.map(p=>p.slice());
     for (let pass=0;pass<4;pass++) for (let i=0;i<positions.length;i++) {
       for (let j=0;j<i;j++) {
         const a=positions[i], b=positions[j];
         if (Math.abs(a[1]-b[1])>=37 || Math.abs(a[0]-b[0])>=31) continue;
         const move=(31-Math.abs(a[0]-b[0]))/2*(a[0]<b[0]?-1:1);
-        a[0]+=move;
-        b[0]-=move;
+        if(vehicles[i]===highlighted) b[0]-=move*2;
+        else if(vehicles[j]===highlighted) a[0]+=move*2;
+        else {a[0]+=move;b[0]-=move}
       }
     }
     vehicles.forEach(({button},i)=>{
       const [x,y]=positions[i];
+      // Le point reste sur le tracé même quand deux pictogrammes sont écartés.
+      const offset=anchors[i][0]-x;
+      button.classList.toggle('offset',Math.abs(offset)>11);
+      button.style.setProperty('--anchor-x',offset+'px');
       button.style.left=x+'px';
       button.style.top=y+'px';
       button.hidden=x<0 || y<0 || x>width || y>height;
@@ -311,12 +333,17 @@ function createMap(root, selectStop, short) {
   matchMedia('(prefers-color-scheme: dark)').addEventListener('change',()=>{theme();draw()});
   return {setRoutes,fit,focus,
     highlight(stop) {
+      highlighted=null;
       selected=stop?.name||'';
       if(stop && contains(stop.xy)) focus(stop.xy);
       else requestDraw();
     },
-    update(list) {
+    update(list,key) {
       vehicles=list;
+      const bus=key?list.find(b=>b.run.key===key):null;
+      const changed=bus?.run.key!==highlighted?.run.key || bus?.next!==highlighted?.next;
+      highlighted=bus;
+      if(changed) requestDraw();
       placeVehicles();
     },
     locate(xy,explicit) {

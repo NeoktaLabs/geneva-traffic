@@ -89,10 +89,11 @@ function createRealtime(route,schedule,pool={running:0,retryAt:0}) {
       }
     }
 
-    async function load(run,entry,minute,nearStart) {
+    async function load(run,entry,minute,priority) {
       pool.running++;
       entry.pending=true;
-      entry.next=clock()+(nearStart?15000:refresh);
+      entry.started=clock();
+      entry.next=entry.started+(priority?15000:refresh);
       const requestedMinute=minute-run.shift;
       const params=new URLSearchParams({id:run.id,date:run.serviceDate});
       try {
@@ -118,7 +119,7 @@ function createRealtime(route,schedule,pool={running:0,retryAt:0}) {
         pool.running--;
       }
     }
-    function read(runs,minute,station,canFetch=true) {
+    function read(runs,minute,station,canFetch=true,requireEstimate=canFetch && !!boardFor,selectedKey=null) {
       const now=clock();
       const wanted=nearby(runs,minute,station);
       const fresh=entry=>entry?.update && now-entry.received<expiration && now>=entry.received;
@@ -151,15 +152,30 @@ function createRealtime(route,schedule,pool={running:0,retryAt:0}) {
             if(boardFor && (nearStart || catchUp) && !entry.checking && now>=(entry.nextBoard||0)) {
               checkOrigin(run,entry);
             }
-            if(!entry.pending && now>=entry.next && pool.running<2) {
-              queue.push({run,entry,nearStart:nearStart || catchUp,active:current.begin<=minute && current.finish>minute});
+            const active=current.begin<=minute && current.finish>minute;
+            const approachStart=current.times.at(-3)?.[1] ?? current.times[0][1];
+            const approaching=active && minute>=approachStart+run.shift;
+            const priority=nearStart || catchUp || approaching || selectedKey===run.key;
+            // Une course qui vient d'entrer dans la zone prioritaire peut déjà être due.
+            const dueAt=priority ? Math.min(entry.next,(entry.started??-Infinity)+15000) : entry.next;
+            if(!entry.pending && now>=dueAt && pool.running<2) {
+              queue.push({run,entry,priority,active});
             }
           }
           // Une prévision obtenue avant le départ ne prouve pas que le bus est parti.
           // Dans le doute, ne pas inventer sa position, même au quai.
           const checked=current.changes?.[0][1]!=null && entry.requestedMinute>=due-run.shift;
           const uncertain=!checked || (entry.checking && !entry.boardChecked) || due>current.begin;
-          if(boardFor && !current.cancelled && minute>=run.begin && (catchUp || (nearStart && uncertain))) {
+          // L’API peut recopier toutes les heures théoriques avec un retard nul
+          // même lorsque le véhicule est encore au terminus. Une correction future
+          // ne justifie pas non plus de commencer à tracer sa course dès maintenant.
+          const inService=minute>=current.begin && minute<current.finish;
+          const checkedThrough=Math.min(minute-run.shift,entry.requestedMinute);
+          const revised=requireEstimate && inService && current.changes?.some((pair,i)=>
+            pair.some((delta,j)=>delta!=null && delta!==0 && current.times[i][j]<=checkedThrough));
+          const unverified=requireEstimate && inService && !revised;
+          const starting=boardFor && minute>=run.begin && (catchUp || (nearStart && uncertain));
+          if(!current.cancelled && (starting || unverified)) {
             current={...current,departureUncertain:true};
           }
           if (entry.pending || now>=entry.next) loading=true;
@@ -168,8 +184,8 @@ function createRealtime(route,schedule,pool={running:0,retryAt:0}) {
         return current;
       });
       // Priorité aux bus en circulation, puis aux données les plus anciennes.
-      queue.sort((a,b)=>Number(b.nearStart)-Number(a.nearStart) || Number(b.active)-Number(a.active) || a.entry.next-b.entry.next);
-      for(const {run,entry,nearStart} of queue.slice(0,2-pool.running)) load(run,entry,minute,nearStart);
+      queue.sort((a,b)=>Number(b.priority)-Number(a.priority) || Number(b.active)-Number(a.active) || a.entry.next-b.entry.next);
+      for(const {run,entry,priority} of queue.slice(0,2-pool.running)) load(run,entry,minute,priority);
       return {runs:adjusted,loading,failed};
     }
     return {read};
