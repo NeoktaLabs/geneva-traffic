@@ -1,0 +1,71 @@
+/* Trajets et repères sur la carte */
+.live .pair {padding-left:33px}
+.live .pair::before,.live .pair::after,.live .trip-place::before {
+ content:"";position:absolute;left:12px;top:17px;width:10px;height:10px;background:var(--accent);border-radius:50%;
+ box-shadow:0 0 0 4px color-mix(in srgb,var(--accent) 14%,transparent)
+}
+.live .pair::after {top:62px;background:#d85b74;box-shadow:0 0 0 4px #d85b7420}
+.live #genevaTransitFlat #nearby {color:var(--accent);font-size:13px;font-weight:650;min-height:36px;margin-top:6px}
+.live #results p {margin:14px 0 8px}
+.live #genevaTransitFlat .option {
+ position:relative;display:grid;gap:7px;padding:13px 30px 13px 13px;text-align:left;width:100%;
+ margin-top:8px;border-radius:18px;background:var(--paper);color:var(--ink);line-height:1.25;
+}
+.live #genevaTransitFlat .option:hover {background:color-mix(in srgb,var(--accent) 9%,var(--paper))}
+.live .trip-times,.live .chain,.live .step-line,.live .trip-place,.live .instruction {
+ display:flex;align-items:center;gap:8px
+}
+.live .trip-times {justify-content:space-between;font-size:17px;letter-spacing:-.25px;font-variant-numeric:tabular-nums}
+.live .trip-times strong {color:var(--accent);font-size:14px;white-space:nowrap}
+.live .chain,.live .step-line {flex-wrap:wrap}
+.live .angle,.live .go {color:var(--muted);font-size:18px}
+.live .go {position:absolute;right:11px;top:50%;transform:translateY(-55%);font-size:24px}
+.live .leg-chip,.live .quay-tag {
+ display:inline-block;background:var(--leg);color:white;font-size:12px;font-weight:750;border-radius:10px;
+ padding:5px 9px;white-space:nowrap
+}
+.live .boarding {font-size:13px;font-weight:600}
+.live #genevaTransitFlat #back {color:var(--accent);font-size:14px;min-height:35px;margin:-5px 0 7px;font-weight:700}
+.live .trip-step {padding:13px 0 8px;margin-top:10px;border-top:1px solid var(--edge)}
+.live .step-line {font-size:14px;font-weight:600}
+.live .trip-step>.sub,.live .step-line+.sub {margin-top:6px}
+.live .trip-place {position:relative;font-size:14px;padding:6px 0 6px 22px;min-height:42px}
+.live .trip-place::before {left:3px;top:calc(50% - 4px);width:8px;height:8px;background:var(--leg);box-shadow:none}
+.live .trip-place.arrival::before {background:var(--surface);box-shadow:0 0 0 2px var(--leg)}
+.live .trip-place time {font-size:13px;color:var(--muted);font-variant-numeric:tabular-nums}
+.live #genevaTransitFlat .pin-focus,.live .quay-tag {
+ margin-left:auto;white-space:nowrap;background:var(--paper);color:var(--accent);
+ font-size:13px;font-weight:750;padding:7px 9px;border-radius:11px
+}
+.live .trip-place .sub {margin-left:auto}
+.live #genevaTransitFlat .walk-action {
+ display:flex;align-items:center;justify-content:center;gap:8px;width:100%;min-height:43px;
+ background:#087669;border-radius:15px;color:white;font-weight:700;margin:2px 0 6px
+}
+.live .walk-action::before {
+ content:"";width:19px;height:19px;background:center/contain no-repeat url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24' fill='none' stroke='white' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='14' cy='4' r='1.5' fill='white'/%3E%3Cpath d='m5 12 2-4 5-1 3 4 4 1M12 7l-2 7 5 3 1 5M10 14l-1 4-4 4'/%3E%3C/svg%3E")
+}
+.live .instruction {margin:12px 0 8px;padding:13px;background:var(--paper);border-radius:17px;font-size:15px}
+.live .instruction .sub {margin-top:4px}
+.live .direction {font-size:28px;color:var(--accent);min-width:31px;text-align:center}
+.live #itinerary a {display:inline-block;margin-top:6px}
+.live .routing :is(#stations,#buses,#quays,#searchbar,#lines,#caption) {display:none}
+.live .routing header .brand {margin-bottom:0}
+.live .trip-pin {
+ position:absolute;z-index:5;pointer-events:none;white-space:nowrap;
+ padding:8px 11px;border-radius:16px 16px 16px 4px;background:#087669;color:white;
+ font-weight:800;font-size:14px;box-shadow:0 2px 7px #1234;transform:translate(-5px,-100%)
+}
+.live .trip-pin.destination {background:#bd3a60}
+.live .trip-pin.transfer {background:#234859;font-size:12px}
+@media(max-width:760px) {
+ .live #genevaTransitFlat #preview {max-height:48dvh}
+ .live #genevaTransitFlat.routing #controls {bottom:calc(var(--bottom,0px) + 10px + env(safe-area-inset-bottom))}
+ .live .trip-place {padding-left:19px}
+ .live #planner:has(.option) {scroll-padding-top:10px}
+}
+.live .trip-pin.flip {transform:translate(calc(-100% + 5px),-100%);border-radius:16px 16px 4px 16px}
+.live .trip-pin.turn {
+ background:#216ed5;border-radius:50%;transform:translate(-50%,-50%);font-size:17px;
+ display:grid;place-items:center;padding:0;width:26px;height:26px
+}

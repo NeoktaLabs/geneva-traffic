@@ -47,47 +47,89 @@ function createJourneys(stations,clock,request=fetch) {
     if(String(data.station?.id)!==stop.id || !Array.isArray(data.stationboard)) throw Error('Arrêt indisponible');
     return data.stationboard.filter(row=>!row.cancelled).map(row=>{
       const {at,delay,planned}=timing(row.stop,'departure');
-      return {number:String(row.number||row.category),destination:row.to,trip:row.trip,operator:row.operator,planned,
+      return {mode:row.category==='T'?'Tram':row.category==='B'?'Bus':'Ligne',number:String(row.number||row.category),destination:row.to,trip:row.trip,operator:row.operator,planned,
         platform:row.stop.prognosis?.platform || row.stop.platform,at,delay};
     }).filter(d=>Number.isFinite(d.at)).sort((a,b)=>a.at-b.at);
   }
-  async function connections(from,to) {
+  const byId=new Map(stations.map(s=>[s.id,s]));
+  const byName=new Map(stations.map(s=>[s.name,s]));
+  function stationOf(value,fallback,grid) {
+    const place=value?.station||value?.location;
+    if(!place) return fallback;
+    const known=byId.get(String(place.id))||byName.get(place.name);
+    if(known) return known;
+    const c=place.coordinate;
+    const xy=c && grid && gpsPoint(grid,c.y,c.x);
+    return {name:place.name||'Arrêt',xy:xy||null,quays:[]};
+  }
+  const platform=s=>String(s?.prognosis?.platform||s?.platform||'').trim();
+  const keyOf=j=>j?.trip?.id && j.trip.date ? j.trip.id+'/'+j.trip.date : null;
+  function trace(route,pattern,a,b) {
+    return pattern.links.slice(a,b).map(i=>{
+      const {path,source}=route.segments[i];
+      return {path,approx:source!==route.number};
+    });
+  }
+  async function connections(from,to,routes=[],grid) {
     const data=await api('connections',{from:from.id,to:to.id,limit:4});
     const result=[];
     for(const c of data.connections||[]) {
       const start=timing(c.from,'departure').at,end=timing(c.to,'arrival').at;
-      if(!Number.isFinite(start) || !Number.isFinite(end) || end<start || start<Date.now()-60000) continue;
-      const legs=c.sections.map(section=>{
+      if(!Number.isFinite(start) || !Number.isFinite(end) || end<start || start<Date.now()-60000 ||
+        !c.sections?.length || c.sections.some(s=>s.journey?.cancelled || s.cancelled)) continue;
+      let previous=from;
+      const steps=c.sections.map((section,i)=>{
         const j=section.journey;
-        if(j?.cancelled) return null;
-        const dest=clock.short(section.arrival.station.name);
-        return j?[(j.category==='T'?'Tram ':j.category==='B'?'Bus ':'')+(j.number||j.name),
-          'vers '+clock.short(j.to)+' · descendre à '+dest].join(' '):
-          'À pied jusqu’à '+dest+(section.walk?.duration?' · '+Math.ceil(section.walk.duration/60)+' min':'');
+        const origin=stationOf(section.departure,previous,grid);
+        const dest=stationOf(section.arrival,to,grid);
+        previous=dest;
+        const depart=timing(section.departure,'departure').at;
+        const arrive=timing(section.arrival,'arrival').at;
+        const stopTime=Number.isFinite(depart)?depart:i===0?start:null;
+        const step={from:origin,to:dest,at:stopTime,start:stopTime?hhmm(stopTime):'',
+          end:Number.isFinite(arrive)?hhmm(arrive):i===c.sections.length-1?hhmm(end):'',
+          platform:platform(section.departure)||(i===0?platform(c.from):''),
+          arrival:platform(section.arrival)||(i===c.sections.length-1?platform(c.to):'')};
+        if(!j) return {...step,walk:true,duration:Math.ceil((section.walk?.duration||0)/60)};
+        const number=String(j.number||j.name||'');
+        const mode=j.category==='T'?'Tram':j.category==='B'?'Bus':j.operator==='SBB'?'Train':j.category||'Ligne';
+        const destination=j.to||dest.name;
+        const route=routes.find(r=>r.number===number && r.trips[j.trip?.id]);
+        const trip=route?.trips[j.trip.id];
+        const pattern=trip && route.patterns[trip.pattern];
+        const a=pattern?.ids.findIndex(id=>route.stops[id].name===origin.name);
+        const b=pattern?.ids.findIndex((id,k)=>k>a && route.stops[id].name===dest.name);
+        if(a>=0 && b>a) {
+          step.segments=trace(route,pattern,a,b);
+          step.platform||=route.stops[pattern.ids[a]].platform;
+          step.arrival||=route.stops[pattern.ids[b]].platform;
+          step.stops=pattern.ids.slice(a+1,b).map(id=>route.stops[id].xy);
+        } else {
+          step.stops=(j.passList||[]).map(p=>stationOf(p,null,grid))
+            .filter(s=>s?.xy && s.name!==origin.name && s.name!==dest.name).map(s=>s.xy);
+        }
+        return {...step,mode,number,destination,key:keyOf(j)};
       });
-      if(legs.includes(null)) continue;
-      const first=c.sections[0],j=first?.journey;
-      const platform=j && (first.departure?.prognosis?.platform || first.departure?.platform ||
-        c.from.prognosis?.platform || c.from.platform);
-      result.push({start:hhmm(start),end:hhmm(end),minutes:Math.ceil((end-start)/60000),legs,platform,
-        departure:j && {number:j.number||j.name,destination:j.to,key:j.trip?.id && j.trip.id+'/'+j.trip.date}});
+      result.push({start:hhmm(start),end:hhmm(end),minutes:Math.ceil((end-start)/60000),steps,from,to});
     }
     return result.slice(0,3);
   }
-  // Solution de repli sur les sept lignes embarquées, sans changement.
   function direct(routes,from,to,minute) {
     const results=[];
     for(const route of routes) {
+      let added=0;
       for(const {at,run,index} of route.schedule.departures(route.runs,from.name,minute)) {
         if(run.cancelled) continue;
         const dest=run.pattern.ids.findIndex((id,i)=>i>index && route.stops[id].name===to.name);
         if(dest<0) continue;
         const end=run.times[dest][0]+run.shift;
-        results.push({at,start:clock.time(at),end:clock.time(end),minutes:Math.ceil(end-at),
-          platform:run.platforms?.[index]||route.stops[run.pattern.ids[index]].platform,
-          departure:{number:route.number,destination:run.headsign,key:run.key},
-          legs:['Bus '+route.number+' vers '+clock.short(run.headsign)+' · '+(dest-index)+' arrêts']});
-        if(results.filter(r=>r.legs[0].startsWith('Bus '+route.number+' ')).length>=3) break;
+        const quai=i=>run.platforms?.[i]||route.stops[run.pattern.ids[i]].platform;
+        const step={from,to,mode:'Bus',number:route.number,destination:run.headsign,key:run.key,
+          start:clock.time(at),end:clock.time(end),at:Date.now()+(at-minute)*60000,
+          platform:quai(index),arrival:quai(dest),segments:trace(route,run.pattern,index,dest),
+          stops:run.pattern.ids.slice(index+1,dest).map(id=>route.stops[id].xy)};
+        results.push({from,to,at,start:step.start,end:step.end,minutes:Math.ceil(end-at),steps:[step]});
+        if(++added===3) break;
       }
     }
     return results.sort((a,b)=>a.at-b.at).slice(0,3);

@@ -58,6 +58,42 @@ function pack(line,run,update,old,at,checked,board) {
     quays:Object.keys(quays).length?quays:undefined};
 }
 
+// Historique court en mémoire par ligne, sens et liaison. Réutiliser les
+// collectes du réseau, sans requêtes supplémentaires ni identifiants diffusés.
+export function recentTimes(line,run,update,old,packet,now) {
+  const groups=line.paces??=new Map();
+  const recent={};
+  const before=old?.changes && now-old.at<ttl && old.checked<packet.checked;
+  const {times,changes}=update;
+  const corrected=changes.some((pair,i)=>pair.some((v,j)=>v!=null && v!==0 && times[i][j]<=packet.checked));
+  for(const [i,link] of run.pattern.links.entries()) {
+    const key=run.direction+'-'+link;
+    const start=times[i][1],end=times[i+1][0];
+    const age=packet.checked-end;
+    if(start>packet.checked+3 || age>=90) continue;
+    const series=(groups.get(key)||[]).filter(s=>now-s.at<90*60000 && s.at<=now && s.trip!==run.key);
+    const same=(k,j)=>changes[k][j]!=null &&
+      (Array.isArray(old.changes[k])?old.changes[k][j]:old.changes[k])===changes[k][j];
+    const duration=Math.round((end-start)*60);
+    // Deux lectures concordantes, aux deux extrémités. Les durées nulles
+    // arrondies restent dans la fenêtre afin de ne pas favoriser les bus lents.
+    if(before && corrected && age>=0 && duration>=0 && duration<=600 &&
+       same(i,1) && same(i+1,0) && (i>0 || (packet.boardChecked && !(packet.origin>start)))) {
+      const at=now-Math.round(age*60000);
+      series.push({at,trip:run.key,duration});
+    }
+    series.sort((a,b)=>b.at-a.at);
+    groups.set(key,series.slice(0,6));
+    if(age>1) continue;
+    const previous=series.filter(s=>s.trip!==run.key && s.at<=now-(packet.checked-start)*60000).slice(0,5);
+    if(previous.length===5) {
+      const median=previous.map(s=>s.duration).sort((a,b)=>a-b)[2];
+      if(median>=10) recent[i]=median;
+    }
+  }
+  if(Object.keys(recent).length) packet.recent=recent;
+}
+
 export async function collect(lines,stations,subscriptions,state,now,request=fetch) {
   const changed={},boards={};
   for(const map of [state.trips,state.boards]) {
@@ -104,7 +140,12 @@ export async function collect(lines,stations,subscriptions,state,now,request=fet
   for(const [{run,line,origin},update] of received) {
     const key=run.key;
     const checked=planNow.minutes-run.shift+new Date(now).getUTCSeconds()/60;
-    const packet=pack(line,run,update,state.trips[key],now,checked,state.boards[origin?.id]);
+    const old=state.trips[key];
+    const packet=pack(line,run,update,old,now,checked,state.boards[origin?.id]);
+    if(packet?.changes) recentTimes(line,run,update,old,packet,now);
+    else if(packet?.cancelled && line.paces) {
+      for(const [key,series] of line.paces) line.paces.set(key,series.filter(s=>s.trip!==run.key));
+    }
     if(packet) state.trips[key]=packet;
     else delete state.trips[key];
     changed[key]=packet;

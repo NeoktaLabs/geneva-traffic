@@ -97,7 +97,7 @@ function createRealtime(route,schedule,sharedPool) {
       return [a+(x??y??0),d+(y??x??0),pickup];
     });
     const platforms=run.pattern.ids.map((id,i)=>packet.quays?.[i]||route.stops[id].platform);
-    const current=apply(run,{update:{times,changes,platforms},received:packet.at,lastPassed:packet.passed});
+    const current=apply(run,{update:{times,changes,platforms,recent:packet.recent},received:packet.at,lastPassed:packet.passed});
     const checked=Math.min(minute-run.shift,packet.checked);
     const revised=changes.some((pair,i)=>pair.some((v,j)=>v!=null && v!==0 && times[i][j]<=checked));
     const due=Math.max(run.times[0][1],packet.origin??-Infinity,times[0][1]);

@@ -64,6 +64,60 @@ function createMap(root, selectStop, short, selectQuay) {
       palette[key]=getComputedStyle(canvas).color;
     }
   }
+  // Le plan du trajet reste manipulable au toucher et laisse les étapes visibles.
+  let preview=null,previousView=null,follow=false;
+  function fitPreview() {
+    if(!preview) return;
+    follow=false;
+    const pts=[...preview.pins.map(p=>p.xy),...preview.links.flatMap(l=>l.path)];
+    if(!pts.length) return;
+    const xs=pts.map(p=>p[0]),ys=pts.map(p=>p[1]);
+    const x=Math.min(...xs),y=Math.min(...ys),w=Math.max(...xs)-x,h=Math.max(...ys)-y;
+    const v=viewport();
+    scale=clamp(Math.min((v.w-110)/(w||1),(v.h-102)/(h||1)),base,2);
+    center([x+w/2,y+h/2]);
+    draw();
+  }
+  function showPreview(view,fitView=true) {
+    if(!preview && view) {
+      previousView={cx,cy,scale};
+      autoCenter=false;
+    }
+    preview=view;
+    root.closest('main').classList.toggle('routing',!!view);
+    $('pins').replaceChildren();
+    if(!view) {
+      if(previousView) ({cx,cy,scale}=previousView);
+      previousView=null;follow=false;
+      requestDraw();return;
+    }
+    for(const pin of view.pins) {
+      const node=document.createElement('span');
+      node.className='trip-pin '+(pin.kind||'');
+      node.textContent=pin.text;
+      node.title=pin.name;
+      $('pins').append(node);
+      pin.node=node;
+    }
+    if(fitView) fitPreview();
+    else requestDraw();
+  }
+  function drawPreview() {
+    for(const outline of [true,false]) for(const link of preview.links) {
+      ctx.beginPath();
+      for(const p of link.path) ctx.lineTo(...p);
+      ctx.strokeStyle=outline?palette.mapland:link.color;
+      ctx.lineWidth=(outline?9:link.walk?4:5.5)/scale;
+      ctx.setLineDash(link.approx?[5/scale,7/scale]:[]);
+      ctx.stroke();
+    }
+    ctx.setLineDash([]);
+    for(const p of preview.stops) {
+      ctx.beginPath();ctx.arc(...p,3.7/scale,0,Math.PI*2);
+      ctx.fillStyle='#fff';ctx.fill();
+      ctx.lineWidth=1.8/scale;ctx.strokeStyle=palette.maptext;ctx.stroke();
+    }
+  }
   function draw() {
     const dx = width/(2*scale), dy = height/(2*scale);
     cx=clamp(cx,first.x+dx,last.x+size-dx);
@@ -114,7 +168,7 @@ function createMap(root, selectStop, short, selectQuay) {
     }
     // Route ralentie ou dense. Décaler vers la droite dans le sens de
     // circulation pour garder le tracé du bus et le sens opposé lisibles.
-    if(traffic) {
+    if(!preview && traffic) {
       for(const level of [2,3]) {
         ctx.strokeStyle=level===2?'#f36a65':'#ae1639';
         ctx.lineWidth=(scale>.18?5:3.5)/scale;
@@ -131,7 +185,8 @@ function createMap(root, selectStop, short, selectQuay) {
         }
       }
     }
-    for (const {path,approx,color} of links) {
+    if(preview) drawPreview();
+    else for (const {path,approx,color} of links) {
       ctx.beginPath();
       for (const p of path) ctx.lineTo(...p);
       ctx.setLineDash(approx?[5/scale,6/scale]:[]);
@@ -140,7 +195,7 @@ function createMap(root, selectStop, short, selectQuay) {
       ctx.globalAlpha=.72;
       ctx.stroke();
     }
-    if(highlighted) {
+    if(!preview && highlighted) {
       const {route,run,next}=highlighted;
       const part=route.segments[run.pattern.links[next-1]];
       ctx.beginPath();
@@ -156,9 +211,16 @@ function createMap(root, selectStop, short, selectQuay) {
       ctx.stroke();
     }
     ctx.restore();
-    drawLabels(color);
-    placeQuays();
-    placeVehicles();
+    if(preview) {
+      for(const pin of preview.pins) {
+        place(pin.node,pin.xy);
+        pin.node.classList.toggle('flip',screen(pin.xy)[0]>width-90);
+      }
+    } else {
+      drawLabels(color);
+      placeQuays();
+      placeVehicles();
+    }
     if(position) place(me,position);
     $('plus').disabled=scale>=zoomLimit;
     $('minus').disabled=scale<=base;
@@ -325,11 +387,12 @@ function createMap(root, selectStop, short, selectQuay) {
     base=Math.max(.025,width/(last.x+size-first.x),height/(last.y+size-first.y));
     if(scale) {
       scale=Math.max(base,scale);
-      draw();
+      if(preview) fitPreview();else draw();
     }
   }
   function zoom(factor,x,y,dx=0,dy=0) {
     autoCenter=false;
+    follow=false;
     const next=clamp(scale*factor,base,zoomLimit);
     cx+=(x-width/2)/scale-(x+dx-width/2)/next;
     cy+=(y-height/2)/scale-(y+dy-height/2)/next;
@@ -342,7 +405,7 @@ function createMap(root, selectStop, short, selectQuay) {
   }
   $('plus').onclick=()=>step(1.5);
   $('minus').onclick=()=>step(1/1.5);
-  $('fit').onclick=()=>{autoCenter=false;fit()};
+  $('fit').onclick=()=>{autoCenter=false;preview?fitPreview():fit()};
   root.addEventListener('wheel',e=>{
     e.preventDefault();
     zoom(Math.exp(-clamp(e.deltaY,-150,150)*.003),e.clientX,e.clientY);
@@ -392,7 +455,8 @@ function createMap(root, selectStop, short, selectQuay) {
   resize();
   new ResizeObserver(resize).observe(root);
   matchMedia('(prefers-color-scheme: dark)').addEventListener('change',()=>{theme();draw()});
-  return {setRoutes,fit,focus,
+  return {setRoutes,fit,focus,showPreview,
+    follow(point) {follow=true;focus(point,.95)},
     setTraffic(data) {
       if(traffic===data) return;
       traffic=data;
@@ -429,6 +493,7 @@ function createMap(root, selectStop, short, selectQuay) {
     },
     update(list,key) {
       vehicles=list;
+      if(preview) return;
       const bus=key?list.find(b=>b.run.key===key):null;
       const changed=bus?.run.key!==highlighted?.run.key || bus?.next!==highlighted?.next;
       highlighted=bus;
@@ -439,7 +504,7 @@ function createMap(root, selectStop, short, selectQuay) {
       if (!contains(xy)) return false;
       position=xy;
       me.hidden=false;
-      if(explicit || autoCenter) focus(xy,.32);
+      if(explicit || autoCenter || (follow && preview)) focus(xy,.32);
       else place(me,xy);
       return true;
     },

@@ -50,12 +50,16 @@ function createSchedule(route) {
       return total;
     });
   }
-  function locate(run,minute,traffic=null,model=null) {
-    if (run.cancelled || run.departureUncertain || minute<run.begin || minute>=run.finish) return null;
+  function locate(run,minute,traffic=null,model=null,archive=null) {
+    const margin=run.changes && archive?.stats?.[route.number] ? .5 : 0;
+    if (run.cancelled || run.departureUncertain || minute<run.begin || minute>=run.finish+margin) return null;
     const m = minute-run.shift;
-    // En cas d'horaires identiques, passer directement au dernier arrêt de la minute.
-    const next = run.times.findIndex(([arrival])=>arrival>m);
-    const depart = run.times[next-1][1], arrive = run.times[next][0];
+    const motion=archive && motionProfile(route,run,traffic,model,archive);
+    const timeline=motion?.times||run.times;
+    const next = timeline.findIndex(([arrival])=>arrival>m);
+    if(next<=0) return null;
+    const depart = timeline[next-1][1], arrive = timeline[next][0];
+    const profile=motion?.profiles[next-1];
     const segment=segments[run.pattern.links[next-1]];
     const {path,lengths}=segment;
     const progress=Math.max(0,(m-depart)/(arrive-depart));
@@ -68,8 +72,20 @@ function createSchedule(route) {
       const planned=trips[run.id].times;
       const normal=planned[next][0]-planned[next-1][1];
       // Un trajet habituellement plus long réduit la part attribuée au trafic du jour.
-      const baseline=typical ? Math.max(normal,typical.minutes) : normal;
+      const baseline=profile ? profile.normal/60 : typical ? Math.max(normal,typical.minutes) : normal;
       d=traffic.distance(segment,progress,baseline,arrive-depart);
+    }
+    const durationChange=arrive-depart-(run.times[next][0]-run.times[next-1][1]);
+    const trafficAdjusted=(!!profile?.traffic && Math.abs(durationChange)>1/60) || Math.abs(d-linear)>1;
+    // Accélération et décélération brèves aux arrêts avec attente.
+    if(profile && d>0 && d<lengths.at(-1)) {
+      const p=d/lengths.at(-1);
+      const ramp=Math.min(.15,4/((arrive-depart)*60));
+      const a=next===1 || timeline[next-1][0]<depart ? ramp : 0;
+      const b=next===timeline.length-1 || timeline[next][1]>arrive ? ramp : 0;
+      const area=1-(a+b)/2;
+      const part=p<a ? p*p/(2*a) : p>1-b ? area-(1-p)**2/(2*b) : p-a/2;
+      d=lengths.at(-1)*part/area;
     }
     const i = lengths.findIndex((len,j)=>j>0 && len>=d);
     const fraction = (d-lengths[i-1])/(lengths[i]-lengths[i-1]);
@@ -79,7 +95,7 @@ function createSchedule(route) {
     while (from>0 && lengths[from]>d-24) from--;
     while (to<path.length-1 && lengths[to]<d+24) to++;
     const bearing=Math.atan2(path[to][1]-path[from][1],path[to][0]-path[from][0]);
-    return {run,next,xy,bearing,typical,waiting:m<depart,trafficAdjusted:Math.abs(d-linear)>1};
+    return {run,next,xy,bearing,typical,profile,waiting:m<depart,trafficAdjusted};
   }
   function departures(runs,name,minute) {
     const result = [];

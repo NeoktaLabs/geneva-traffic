@@ -24,3 +24,5 @@ for y in 3 4 5 6; do
     get "$plan/tile/4/$y/$x.pbf" "overview-$y-$x.pbf"
   done
 done
+
+get 'https://download.openstreetmap.fr/extracts/europe/switzerland/geneva-latest.osm.pbf' geneva.osm.pbf

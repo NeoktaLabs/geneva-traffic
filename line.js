@@ -11,6 +11,7 @@
     r.planned=r.runs=[];
   });
   const clock=line22.schedule, {time,short}=clock;
+  const archive=typeof genevaDurations==='undefined'?null:genevaDurations;
   const journeys=createJourneys(geneva.stations,clock);
   const stations=new Map(geneva.stations.map(s=>[s.name,s]));
   for(const route of routes) {
@@ -45,6 +46,10 @@
     const value=Math.round(n);
     return value===0?'Prévu':(value>0?'+':'−')+Math.abs(value)+' min';
   }
+  const panel=createTripPanel({$,el,map,short,color,quayAt,notice,
+    locate:()=>locate(false),
+    returnStop:step=>{selectStop(step.from);chooseQuay(step.platform,step.number?step:null)}
+  });
   let timeout;
   function notice(text) {
     $('message').textContent=text;
@@ -56,6 +61,7 @@
     $('suggestions').hidden=$('options').hidden=true;
   }
   function close() {
+    panel.reset();
     hideSearch();
     $('search').value='';
     $('planner').hidden=$('details').hidden=true;
@@ -101,6 +107,15 @@
     hint.textContent=q ? 'Quai '+q.code+(departure?' · '+departure.number+' vers '+short(departure.destination):'') :
       code?'Quai '+code+' annoncé, emplacement indisponible.':'Quai à vérifier sur place.';
     hint.hidden=false;
+    const guide=$('guideHere');
+    guide.hidden=!q;
+    guide.textContent=q?'Me guider au quai '+q.code:'';
+    guide.onclick=()=>{
+      const step={...departure,from:stop,platform:q.code,mode:departure?.mode||'Bus',start:departure?.when};
+      choice=null;board=null;loading=false;
+      map.highlight(null);
+      panel.startGuide(step,true);
+    };
     for(const button of $('rows').querySelectorAll('button')) {
       button.setAttribute('aria-pressed',String(button.dataset.code===q?.code));
     }
@@ -150,7 +165,12 @@
       const i=run.lastPassed;
       range.append(el('small','Passage probable · '+names(i)+' à '+time(run.shift+run.times[i][1])));
     }
-    if(bus.typical) {
+    if(bus.profile?.base) {
+      const [seconds,count]=bus.profile.base;
+      range.append(el('small','Durée médiane · '+seconds+' s sur '+count+' passages'));
+    }
+    if(bus.profile?.recent) range.append(el('small','Cinq courses récentes prises en compte'));
+    if(bus.typical && !bus.profile?.recent) {
       const {minutes,count,slow}=bus.typical;
       const seconds=Math.round(minutes*60);
       const duration=seconds<60?seconds+' s':Math.floor(seconds/60)+' min'+(seconds%60?' '+seconds%60+' s':'');
@@ -167,7 +187,7 @@
     }
     const adjusted=run.changes?.[next-1][1] || run.changes?.[next][0];
     $('note').textContent=run.interpolated?'Heures manquantes estimées à partir des durées habituelles.':adjusted?'Prévisions reçues à '+clock.now(run.received).slice(11)+' · Position approximative.':
-      'Position estimée selon l’horaire théorique sur ce tronçon.';
+      bus.profile?.base?'Position estimée avec les durées observées.':'Position estimée selon l’horaire théorique sur ce tronçon.';
   }
   async function refreshBoard(stop) {
     if(stream) {
@@ -243,7 +263,9 @@
     const hint=el('div','Touchez le quai de votre départ pour le situer.','sub');
     hint.id='quayHint';
     hint.hidden=!stop.quays.length;
-    $('selection').append(actions,hint);
+    const guide=el('button',null,'walk-action');
+    guide.id='guideHere';guide.hidden=true;
+    $('selection').append(actions,hint,guide);
     showBoard(stop);
     refreshBoard(stop);
     map.highlight(stop);
@@ -273,7 +295,8 @@
     const shown=visible();
     if(online()) requireEstimate=true;
     const roadsEnabled=online() && $('traffic').checked;
-    const live=stream?.tick(online(),choice?.stop?.id||'');
+    const live=stream?.tick(online(),panel.watch||choice?.stop?.id||'');
+    if(panel.open && online()) panel.revise(live?.board);
     if(live && document.hidden) return;
     if(!stream && roadsEnabled) traffic.refresh();
     const roads=roadsEnabled?(live?live.traffic:traffic.current()):null;
@@ -307,7 +330,7 @@
       pending ||= state.loading;
       if(document.hidden || (fallback && live.connecting)) continue;
       for(const run of r.runs) {
-        const pos=r.schedule.locate(run,minute,roads,model);
+        const pos=r.schedule.locate(run,minute,roads,model,archive);
         if(pos) active.push({...pos,route:r});
       }
     }
@@ -365,7 +388,22 @@
     if(id) $(id).value=stop.name;
     $('results').replaceChildren();
     const input=id==='from'?$('to'):$('from');
+    nearby();
     input.focus();
+    input.select();
+  }
+  function nearby() {
+    const b=$('nearby');
+    b.hidden=!position || !!$('from').value;
+    if(b.hidden) return;
+    const closest=journeys.search('',position)[0];
+    b.textContent='Près de moi · '+short(closest.stop.name)+' · '+Math.round(closest.distance)+' m';
+    b.onclick=()=>{
+      $('from').value=closest.stop.name;
+      b.hidden=true;
+      hideSearch();
+      if(!$('to').value) $('to').focus();
+    };
   }
   function matches(input) {
     const list=input.id==='search'?$('suggestions'):$('options');
@@ -385,6 +423,9 @@
         if(input.id==='search') selectStop(stop);
         else {
           input.value=stop.name;
+          tripToken++;
+          $('results').replaceChildren();
+          nearby();
           list.hidden=true;
           const other=input.id==='from'?$('to'):$('from');
           if(!other.value) other.focus();
@@ -411,6 +452,7 @@
       matches(input);
     };
     input.oninput=()=>{
+      if(id==='from') nearby();
       tripToken++;
       $('results').replaceChildren();
       matches(input);
@@ -427,6 +469,7 @@
   $('trip').onclick=()=>openPlanner();
   $('swap').onclick=()=>{
     [$('from').value,$('to').value]=[$('to').value,$('from').value];
+    nearby();
     tripToken++;
     $('results').replaceChildren();
     hideSearch();
@@ -436,7 +479,17 @@
     hideSearch();
     const token=++tripToken;
     const result=$('results');
-    const [from,to]=['from','to'].map(id=>geneva.stations.find(s=>s.name===$(id).value));
+    const [from,to]=['from','to'].map(id=>{
+      const input=$(id),value=input.value.trim();
+      const known=stations.get(value);
+      if(known) return known;
+      const found=journeys.search(value);
+      const exact=found.filter(s=>s.rank===0);
+      const match=exact.length===1?exact[0]:found.length===1?found[0]:null;
+      if(match) input.value=match.stop.name;
+      return match?.stop;
+    });
+    nearby();
     if(!from || !to || from===to) {
       result.textContent='Sélectionnez deux arrêts différents dans les suggestions.';
       return;
@@ -444,7 +497,7 @@
     result.textContent='Recherche des prochains trajets…';
     let options,local=false;
     if(online()) {
-      try {options=await journeys.connections(from,to)} catch {options=null}
+      try {options=await journeys.connections(from,to,routes,geneva.grid)} catch {options=null}
     }
     if(token!==tripToken) return;
     if(!options?.length) {
@@ -456,21 +509,11 @@
       result.textContent=online()?'Aucun trajet trouvé pour ces arrêts.':'Aucun trajet direct. Les correspondances nécessitent Internet et les prévisions activées.';
       return;
     }
-    result.append(el('p',local?'Trajets directs selon les horaires locaux':'Départs proposés · durées estimées','sub'));
-    for(const option of options) {
-      const box=el('div',null,'option');
-      box.append(el('strong',option.minutes+' min'),el('b',option.start+' → '+option.end));
-      for(const leg of option.legs) box.append(el('p',leg));
-      if(quayAt(from,option.platform)) {
-        const button=el('button','Départ · quai '+option.platform,'quay-link');
-        button.onclick=()=>{selectStop(from);chooseQuay(option.platform,option.departure)};
-        box.append(button);
-      }
-      result.append(box);
-    }
+    panel.results(options,local);
   };
   function locate(explicit=false) {
     if(!navigator.geolocation) {
+      panel.fix(null,Infinity,'Localisation indisponible');
       if(explicit) notice('Localisation indisponible dans ce navigateur.');
       return;
     }
@@ -483,20 +526,24 @@
       const point=gpsPoint(geneva.grid,coords.longitude,coords.latitude);
       if(!point || !map.locate(point,explicit)) {
         position=null;
+        panel.fix(null,Infinity,'Position hors du plan');
         $('me').hidden=true;
         if(explicit) notice('Votre position est hors du plan de Genève.');
         explicit=false;
         return;
       }
       position=point;
+      panel.fix(point,coords.accuracy);
+      if(!$('planner').hidden && !$('from').value) nearby();
       explicit=false;
       if(document.activeElement===$('search') && !$('search').value) matches($('search'));
     },error=>{
       if(error.code===1) {position=null;$('me').hidden=true}
+      panel.fix(null,Infinity,error.code===1?'Localisation refusée':'Position indisponible');
       if(explicit) notice(error.code===1?'Autorisez la localisation dans votre navigateur pour vous situer.':'Position indisponible. Réessayez dans un instant.');
     },{enableHighAccuracy:true,maximumAge:30000,timeout:12000});
   }
-  $('locate').onclick=()=>locate(true);
+  $('locate').onclick=()=>panel.open?panel.recenter():locate(true);
   $('info').onclick=()=>$('about').showModal();
   $('traffic').onchange=()=>{
     if(!$('traffic').checked) traffic.clear();
@@ -514,7 +561,7 @@
   document.querySelectorAll('.panel .close').forEach(b=>b.onclick=close);
   $('about').querySelector('.close').onclick=()=>$('about').close();
   document.addEventListener('keydown',e=>{
-    if(e.key==='Escape' && !$('about').open) {close();document.activeElement.blur()}
+    if(e.key==='Escape' && !$('about').open) {if(panel.open) panel.back();else close();document.activeElement.blur()}
   });
   document.addEventListener('pointerdown',e=>{
     if(!e.target.closest('#searchbar,#suggestions,#journey')) hideSearch();
@@ -526,6 +573,7 @@
   });
   resize.observe($('details'));
   resize.observe($('planner'));
+  resize.observe($('preview'));
   window.addEventListener('offline',()=>pool.clear());
   for(const event of ['online','offline','pageshow']) window.addEventListener(event,render);
   document.addEventListener('visibilitychange',()=>{if(!document.hidden) render()});

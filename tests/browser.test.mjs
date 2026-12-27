@@ -329,6 +329,8 @@ test('Carte en ligne · durée habituelle du 22 et arrêt de la consultation en 
   await page.click('#fit');
   await page.click('.marker[title*="Sécheron, gare"]');
   assert.match(await page.innerText('#selection'),/1 min 26 s sur 9 prévisions/);
+  assert.match(await page.innerText('#selection'),/Durée médiane · \d+ s sur \d+ passages/);
+  assert.equal(await page.innerText('.marker .vehicle-number'),'22');
   assert.ok(tiles.length>0 && tiles.length<58);
   assert.equal(new Set(tiles).size,tiles.length);
   await page.fill('#search','Jardin Botanique');
@@ -342,4 +344,85 @@ test('Carte en ligne · durée habituelle du 22 et arrêt de la consultation en 
   await page.click('#feed');
   assert.equal(requests,1);
   assert.deepEqual(external,[]);
+});
+
+test('Trajet · 25, aperçu des quais, GPS en mouvement et retour aux propositions',async t=>{
+  const page=await browser.newPage({viewport:{width:390,height:844},isMobile:true,hasTouch:true,
+    permissions:['geolocation'],geolocation:{longitude:6.148,latitude:46.22,accuracy:8}});
+  t.after(()=>page.close());
+  page.setDefaultTimeout(6000);
+  const errors=[],requests=[];
+  let socket,watching;
+  const subscribed=new Promise(resolve=>{watching=resolve});
+  page.on('pageerror',e=>errors.push(e.message));
+  const now=Date.parse('2026-12-27T13:43Z');
+  await page.clock.setFixedTime(new Date(now));
+  await page.routeWebSocket('wss://carte.test/api/live',ws=>{
+    socket=ws;
+    ws.onMessage(id=>{if(id==='8592843') watching()});
+  });
+  await page.route('**/*',route=>{
+    const url=new URL(route.request().url());
+    requests.push(url);
+    if(url.host==='carte.test') return route.fulfill({path:'dist'+(url.pathname==='/'?'/index.html':url.pathname)});
+    if(url.pathname==='/v1/connections') return route.fulfill({
+      path:'tests/fixtures/jardin-cornavin.json',headers:{'Access-Control-Allow-Origin':'*'}});
+    return route.abort();
+  });
+  await page.goto('https://carte.test/');
+  await page.waitForSelector('#me');
+  await page.tap('#trip');
+  await page.tap('#nearby');
+  assert.equal(await page.inputValue('#from'),'Genève, Perle du Lac');
+  await page.fill('#from','Jardin Botanique');await page.press('#from','Enter');
+  await page.fill('#to','Cornavin');await page.press('#to','Enter');
+  await page.tap('#journey .action');
+  await page.waitForSelector('.option');
+  assert.equal(await page.locator('.option').count(),3);
+  await page.locator('.option').first().tap();
+  const text=()=>page.innerText('#itinerary');
+  assert.match(await text(),/Bus 25.*Vallard.*Jardin Botanique.*Quai V.*Cornavin.*Quai D/s);
+  assert.deepEqual(await page.locator('.trip-pin').allInnerTexts(),['Quai V','Arrivée']);
+  assert.equal(requests.filter(u=>u.pathname==='/data/foot.js').length,0);
+  await page.tap('#preview .walk-action');
+  await page.waitForFunction(()=>document.getElementById('instruction').innerText.includes('environ'));
+  assert.match(await text(),/risquez de manquer/);
+  assert.equal(requests.filter(u=>u.pathname==='/data/foot.js').length,1);
+  await page.context().setGeolocation({longitude:6.14855,latitude:46.22328,accuracy:5});
+  await page.waitForSelector('#instruction :text("Vous êtes à proximité")');
+  await Promise.race([subscribed,page.waitForTimeout(2500)]);
+  socket.send(JSON.stringify({id:'8592843',board:{at:now,rows:[{
+    trip:{id:'.ojp-92-25-D.1.TA.579.j27',date:'2026-12-27'},platform:'U'
+  }]}}));
+  await page.waitForSelector('#itinerary .quay-tag:text("Quai U")');
+  await page.tap('#back');
+  assert.match(await text(),/Me guider au quai U/);
+  await page.tap('#back');
+  assert.equal(await page.isVisible('#planner'),true);
+  assert.match(await page.locator('.option').first().innerText(),/Quai U/);
+  await page.locator('.option').last().tap();
+  assert.match(await text(),/À pied.*7 min.*Maison de la Paix.*Tram 15.*Quai X/s);
+  assert.match(await text(),/Pointillés/);
+  await page.tap('#preview .close');
+  assert.equal(await page.locator('.trip-pin').count(),0);
+  assert.ok(requests.every(u=>u.host==='carte.test'||u.pathname==='/v1/connections'));
+  assert.ok(requests.every(u=>!u.href.includes('46.22') && !u.href.includes('6.148')));
+  assert.deepEqual(errors,[]);
+});
+
+test('Trajet · quai depuis un arrêt, GPS refusé, navigation hors ligne sur petit écran',async t=>{
+  const page=await browser.newPage({offline:true,permissions:[],viewport:{width:320,height:660},colorScheme:'dark'});
+  t.after(()=>page.close());
+  page.setDefaultTimeout(4000);
+  await page.clock.setFixedTime(new Date('2026-12-27T13:10:00Z'));
+  await page.goto(pathToFileURL('index.html').href);
+  await page.fill('#search','Jardin Botanique');await page.press('#search','Enter');
+  await page.locator('#rows .quay-link').first().click();
+  await page.click('#guideHere');
+  await page.waitForSelector('#instruction :text("Localisation refusée")');
+  assert.equal(await page.innerText('.trip-pin'),'Quai U');
+  assert.ok(await page.locator('#preview').evaluate(el=>el.scrollWidth===el.clientWidth));
+  await page.click('#back');
+  assert.match(await page.innerText('#quayHint'),/Quai U/);
+  assert.equal(await page.isVisible('#details'),true);
 });

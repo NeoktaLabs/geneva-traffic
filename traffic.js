@@ -85,7 +85,10 @@ function trafficSnapshot({roads,timestamp}) {
     }
     return linear;
   }
-  return {roads,timestamp,distance,slow};
+  function factor(segment) {
+    return slow(segment)?1+profiles.get(segment).at(-1)/segment.lengths.at(-1):1;
+  }
+  return {roads,timestamp,distance,slow,factor};
 }
 
 function createTraffic(request=fetch,clock=Date.now) {

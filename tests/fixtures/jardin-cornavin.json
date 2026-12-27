@@ -1,0 +1,523 @@
+{
+  "connections": [
+    {
+      "from": {
+        "station": {
+          "id": "8592843",
+          "name": "Genève, Jardin Botanique",
+          "coordinate": {
+            "type": "WGS84",
+            "x": 46.223892,
+            "y": 6.14771
+          }
+        },
+        "platform": "V",
+        "departure": "2026-12-27T14:44:00+0100",
+        "arrival": null,
+        "delay": 0
+      },
+      "to": {
+        "station": {
+          "id": "8587057",
+          "name": "Genève, gare Cornavin",
+          "coordinate": {
+            "type": "WGS84",
+            "x": 46.209733,
+            "y": 6.142437
+          }
+        },
+        "platform": "D",
+        "departure": null,
+        "arrival": "2026-12-27T14:57:00+0100",
+        "delay": 0
+      },
+      "sections": [
+        {
+          "departure": {
+            "station": {
+              "id": "8592843",
+              "name": "Genève, Jardin Botanique",
+              "coordinate": {
+                "type": "WGS84",
+                "x": 46.223892,
+                "y": 6.14771
+              }
+            },
+            "platform": "V",
+            "departure": "2026-12-27T14:44:00+0100",
+            "arrival": null,
+            "delay": 0
+          },
+          "arrival": {
+            "station": {
+              "id": "8587057",
+              "name": "Genève, gare Cornavin",
+              "coordinate": {
+                "type": "WGS84",
+                "x": 46.209733,
+                "y": 6.142437
+              }
+            },
+            "platform": "D",
+            "departure": null,
+            "arrival": "2026-12-27T14:57:00+0100",
+            "delay": 0
+          },
+          "walk": null,
+          "journey": {
+            "trip": {
+              "id": ".ojp-92-25-D.1.TA.579.j27",
+              "date": "2026-12-27"
+            },
+            "number": "25",
+            "category": "B",
+            "operator": "TPG",
+            "to": "Thônex, Vallard",
+            "passList": [
+              {
+                "station": {
+                  "id": "8592843",
+                  "name": "Genève, Jardin Botanique",
+                  "coordinate": {
+                    "type": "WGS84",
+                    "x": 46.223892,
+                    "y": 6.14771
+                  }
+                },
+                "platform": "V",
+                "departure": "2026-12-27T14:44:00+0100",
+                "arrival": null,
+                "delay": 0
+              },
+              {
+                "station": {
+                  "id": "8592902",
+                  "name": "Genève, Perle du Lac",
+                  "coordinate": {
+                    "type": "WGS84",
+                    "x": 46.220399,
+                    "y": 6.149831
+                  }
+                },
+                "platform": "Y",
+                "departure": "2026-12-27T14:45:00+0100",
+                "arrival": "2026-12-27T14:45:00+0100",
+                "delay": 0
+              },
+              {
+                "station": {
+                  "id": "8592803",
+                  "name": "Genève, De-Chateaubriand",
+                  "coordinate": {
+                    "type": "WGS84",
+                    "x": 46.216788,
+                    "y": 6.15107
+                  }
+                },
+                "platform": "F",
+                "departure": "2026-12-27T14:48:00+0100",
+                "arrival": "2026-12-27T14:48:00+0100",
+                "delay": 0
+              },
+              {
+                "station": {
+                  "id": "8592830",
+                  "name": "Genève, Gautier",
+                  "coordinate": {
+                    "type": "WGS84",
+                    "x": 46.213519,
+                    "y": 6.150495
+                  }
+                },
+                "platform": "R",
+                "departure": "2026-12-27T14:50:00+0100",
+                "arrival": "2026-12-27T14:50:00+0100",
+                "delay": 0
+              },
+              {
+                "station": {
+                  "id": "8592871",
+                  "name": "Genève, Navigation",
+                  "coordinate": {
+                    "type": "WGS84",
+                    "x": 46.21189,
+                    "y": 6.149642
+                  }
+                },
+                "platform": "N",
+                "departure": "2026-12-27T14:51:00+0100",
+                "arrival": "2026-12-27T14:51:00+0100",
+                "delay": 0
+              },
+              {
+                "station": {
+                  "id": "8592866",
+                  "name": "Genève, Monthoux",
+                  "coordinate": {
+                    "type": "WGS84",
+                    "x": 46.210479,
+                    "y": 6.148501
+                  }
+                },
+                "platform": "V",
+                "departure": "2026-12-27T14:53:00+0100",
+                "arrival": "2026-12-27T14:53:00+0100",
+                "delay": 0
+              },
+              {
+                "station": {
+                  "id": "8592777",
+                  "name": "Genève, Alpes",
+                  "coordinate": {
+                    "type": "WGS84",
+                    "x": 46.209024,
+                    "y": 6.147189
+                  }
+                },
+                "platform": "O",
+                "departure": "2026-12-27T14:54:00+0100",
+                "arrival": "2026-12-27T14:54:00+0100",
+                "delay": 0
+              },
+              {
+                "station": {
+                  "id": "8587057",
+                  "name": "Genève, gare Cornavin",
+                  "coordinate": {
+                    "type": "WGS84",
+                    "x": 46.209733,
+                    "y": 6.142437
+                  }
+                },
+                "platform": "D",
+                "departure": null,
+                "arrival": "2026-12-27T14:57:00+0100",
+                "delay": 0
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "from": {
+        "station": {
+          "id": "8592843",
+          "name": "Genève, Jardin Botanique",
+          "coordinate": {
+            "type": "WGS84",
+            "x": 46.223892,
+            "y": 6.14771
+          }
+        },
+        "platform": null,
+        "departure": "2026-12-27T14:50:00+0100",
+        "arrival": null,
+        "delay": null
+      },
+      "to": {
+        "station": {
+          "id": "8501008",
+          "name": "Genève",
+          "coordinate": {
+            "type": "WGS84",
+            "x": 46.210212,
+            "y": 6.142455
+          }
+        },
+        "platform": "2",
+        "departure": null,
+        "arrival": "2026-12-27T14:59:00+0100",
+        "delay": 0
+      },
+      "sections": [
+        {
+          "departure": {
+            "station": {
+              "id": "8592843",
+              "name": "Genève, Jardin Botanique",
+              "coordinate": {
+                "type": "WGS84",
+                "x": 46.223892,
+                "y": 6.14771
+              }
+            },
+            "platform": null,
+            "departure": "2026-12-27T14:50:00+0100",
+            "arrival": null,
+            "delay": null
+          },
+          "arrival": {
+            "station": {
+              "id": "8516283",
+              "name": "Genève-Sécheron",
+              "coordinate": {
+                "type": "WGS84",
+                "x": 46.222438,
+                "y": 6.144557
+              }
+            },
+            "platform": "1",
+            "departure": null,
+            "arrival": "2026-12-27T14:55:00+0100",
+            "delay": null
+          },
+          "walk": {
+            "duration": 300
+          },
+          "journey": null
+        },
+        {
+          "departure": {
+            "station": {
+              "id": "8516283",
+              "name": "Genève-Sécheron",
+              "coordinate": {
+                "type": "WGS84",
+                "x": 46.222438,
+                "y": 6.144557
+              }
+            },
+            "platform": "1",
+            "departure": "2026-12-27T14:55:00+0100",
+            "arrival": null,
+            "delay": 0
+          },
+          "arrival": {
+            "station": {
+              "id": "8501008",
+              "name": "Genève",
+              "coordinate": {
+                "type": "WGS84",
+                "x": 46.210212,
+                "y": 6.142455
+              }
+            },
+            "platform": "2",
+            "departure": null,
+            "arrival": "2026-12-27T14:59:00+0100",
+            "delay": 0
+          },
+          "walk": null,
+          "journey": {
+            "trip": {
+              "id": ".ojp-91-L4-A.1.TA.97.j27",
+              "date": "2026-12-27"
+            },
+            "number": "L4",
+            "category": "R",
+            "operator": "SBB",
+            "to": "Annemasse",
+            "passList": [
+              {
+                "station": {
+                  "id": "8516283",
+                  "name": "Genève-Sécheron",
+                  "coordinate": {
+                    "type": "WGS84",
+                    "x": 46.222438,
+                    "y": 6.144557
+                  }
+                },
+                "platform": "1",
+                "departure": "2026-12-27T14:55:00+0100",
+                "arrival": null,
+                "delay": 0
+              },
+              {
+                "station": {
+                  "id": "8501008",
+                  "name": "Genève",
+                  "coordinate": {
+                    "type": "WGS84",
+                    "x": 46.210212,
+                    "y": 6.142455
+                  }
+                },
+                "platform": "2",
+                "departure": null,
+                "arrival": "2026-12-27T14:59:00+0100",
+                "delay": 0
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "from": {
+        "station": {
+          "id": "8592843",
+          "name": "Genève, Jardin Botanique",
+          "coordinate": {
+            "type": "WGS84",
+            "x": 46.223892,
+            "y": 6.14771
+          }
+        },
+        "platform": null,
+        "departure": "2026-12-27T14:53:00+0100",
+        "arrival": null,
+        "delay": null
+      },
+      "to": {
+        "station": {
+          "id": "8587057",
+          "name": "Genève, gare Cornavin",
+          "coordinate": {
+            "type": "WGS84",
+            "x": 46.209733,
+            "y": 6.142437
+          }
+        },
+        "platform": "D",
+        "departure": null,
+        "arrival": "2026-12-27T15:06:00+0100",
+        "delay": 0
+      },
+      "sections": [
+        {
+          "departure": {
+            "station": {
+              "id": "8592843",
+              "name": "Genève, Jardin Botanique",
+              "coordinate": {
+                "type": "WGS84",
+                "x": 46.223892,
+                "y": 6.14771
+              }
+            },
+            "platform": null,
+            "departure": "2026-12-27T14:53:00+0100",
+            "arrival": null,
+            "delay": null
+          },
+          "arrival": {
+            "station": {
+              "id": "8592825",
+              "name": "Genève, Maison de la Paix",
+              "coordinate": {
+                "type": "WGS84",
+                "x": 46.220026,
+                "y": 6.145653
+              }
+            },
+            "platform": "X",
+            "departure": null,
+            "arrival": "2026-12-27T15:00:00+0100",
+            "delay": null
+          },
+          "walk": {
+            "duration": 420
+          },
+          "journey": null
+        },
+        {
+          "departure": {
+            "station": {
+              "id": "8592825",
+              "name": "Genève, Maison de la Paix",
+              "coordinate": {
+                "type": "WGS84",
+                "x": 46.220026,
+                "y": 6.145653
+              }
+            },
+            "platform": "X",
+            "departure": "2026-12-27T15:00:00+0100",
+            "arrival": null,
+            "delay": 0
+          },
+          "arrival": {
+            "station": {
+              "id": "8587057",
+              "name": "Genève, gare Cornavin",
+              "coordinate": {
+                "type": "WGS84",
+                "x": 46.209733,
+                "y": 6.142437
+              }
+            },
+            "platform": "D",
+            "departure": null,
+            "arrival": "2026-12-27T15:06:00+0100",
+            "delay": 0
+          },
+          "walk": null,
+          "journey": {
+            "trip": {
+              "id": ".ojp-91-15-D.1.TA.2199.j27",
+              "date": "2026-12-27"
+            },
+            "number": "15",
+            "category": "T",
+            "operator": "TPG",
+            "to": "Plan-les-Ouates, ZIPLO",
+            "passList": [
+              {
+                "station": {
+                  "id": "8592825",
+                  "name": "Genève, Maison de la Paix",
+                  "coordinate": {
+                    "type": "WGS84",
+                    "x": 46.220026,
+                    "y": 6.145653
+                  }
+                },
+                "platform": "X",
+                "departure": "2026-12-27T15:00:00+0100",
+                "arrival": null,
+                "delay": 0
+              },
+              {
+                "station": {
+                  "id": "8592795",
+                  "name": "Genève, Butini",
+                  "coordinate": {
+                    "type": "WGS84",
+                    "x": 46.216732,
+                    "y": 6.147908
+                  }
+                },
+                "platform": "D",
+                "departure": "2026-12-27T15:02:00+0100",
+                "arrival": "2026-12-27T15:02:00+0100",
+                "delay": 0
+              },
+              {
+                "station": {
+                  "id": "8592863",
+                  "name": "Genève, Môle",
+                  "coordinate": {
+                    "type": "WGS84",
+                    "x": 46.213258,
+                    "y": 6.145465
+                  }
+                },
+                "platform": "Z",
+                "departure": "2026-12-27T15:04:00+0100",
+                "arrival": "2026-12-27T15:04:00+0100",
+                "delay": 0
+              },
+              {
+                "station": {
+                  "id": "8587057",
+                  "name": "Genève, gare Cornavin",
+                  "coordinate": {
+                    "type": "WGS84",
+                    "x": 46.209733,
+                    "y": 6.142437
+                  }
+                },
+                "platform": "D",
+                "departure": null,
+                "arrival": "2026-12-27T15:06:00+0100",
+                "delay": 0
+              }
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}

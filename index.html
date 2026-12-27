@@ -7,6 +7,7 @@
   <title>Geneva Transit · Carte des bus</title>
   <link rel="stylesheet" href="styles.css">
   <link rel="stylesheet" href="live.css">
+  <link rel="stylesheet" href="planner.css">
   <script defer src="data/geneva.js"></script>
   <script defer src="data/line1.js"></script>
   <script defer src="data/line5.js"></script>
@@ -15,13 +16,17 @@
   <script defer src="data/line11.js"></script>
   <script defer src="data/line22.js"></script>
   <script defer src="data/line25.js"></script>
+  <script defer src="data/durations.js"></script>
   <script defer src="history.js"></script>
+  <script defer src="motion.js"></script>
   <script defer src="schedule.js"></script>
   <script defer src="traffic.js"></script>
   <script defer src="realtime.js"></script>
   <script defer src="journeys.js"></script>
   <script defer src="map.js"></script>
   <script defer src="stream.js"></script>
+  <script defer src="walking.js"></script>
+  <script defer src="planner.js"></script>
   <script defer src="line.js"></script>
 </head>
 <body class="live">
@@ -31,6 +36,7 @@
     <div id="stations"></div>
     <div id="buses"></div>
     <div id="quays"></div>
+    <div id="pins"></div>
     <div id="me" hidden aria-label="Votre position"></div>
   </section>
   <div id="dock">
@@ -80,10 +86,16 @@
           <input aria-label="Arrivée" id="to" placeholder="Arrêt d’arrivée" autocomplete="off" required>
           <button id="swap" type="button" aria-label="Inverser le départ et l’arrivée">⇅</button>
         </div>
+        <button id="nearby" type="button" hidden></button>
         <div id="options" hidden></div>
-        <button class="action">Partir maintenant</button>
+        <button class="action">Voir les départs</button>
       </form>
       <div id="results" aria-live="polite"></div>
+    </section>
+    <section class="card panel" id="preview" hidden aria-label="Aperçu du trajet">
+      <button class="close" aria-label="Fermer l’aperçu">×</button>
+      <button id="back" type="button">‹ Trajets</button>
+      <div id="itinerary"></div>
     </section>
   </div>
   <div id="controls">
@@ -103,9 +115,10 @@
     <label class="traffic-choice"><input type="checkbox" id="traffic" checked> Trafic routier</label>
     <div class="sub" id="roadStatus"></div>
     <p>Rouge clair pour les ralentissements, rouge foncé pour le trafic dense. Les routes sans couleur peuvent manquer de données. Source <a href="https://sitg.ge.ch/applications/trafic-en-temps-reel">Infomobilité, OCT et SITG</a>. Lecture chaque minute, couleurs adaptées.</p>
-    <p>Les positions sont estimées entre deux arrêts, sans GPS. Les prévisions sont partagées et renouvelées toutes les 30 secondes environ selon la charge. En cas de panne, les horaires théoriques prennent le relais. Un passage est probable si deux relevés concordent et que l’heure est passée. Une prévision identique à l’horaire ne confirme pas le départ. En ligne, la carte attend un horaire de passage corrigé et déjà écoulé. Un bus ponctuel peut donc manquer. Les départs restent consultables aux arrêts. Les flèches indiquent le sens. Les pointillés signalent un parcours approximatif.</p>
+    <p>Sans GPS du véhicule, la carte estime sa position avec les prévisions, les temps de parcours observés et le trafic. Le numéro indique la ligne. Les prévisions sont partagées et renouvelées toutes les 30 secondes environ selon la charge. En cas de panne, les horaires théoriques prennent le relais. Un passage est probable si deux relevés concordent et que l’heure est passée. Une prévision identique à l’horaire ne confirme pas le départ. En ligne, la carte attend un horaire de passage corrigé et déjà écoulé. Un bus ponctuel peut donc manquer. Les départs restent consultables aux arrêts. Les flèches indiquent le sens. Les pointillés signalent un parcours approximatif.</p>
     <p>Les départs et trajets en ligne incluent aussi les autres lignes. Les horaires peuvent changer. Votre position reste sur votre appareil. La carte demande les zones affichées et transmet le numéro de l’arrêt consulté. La recherche de trajet utilise les deux arrêts choisis.</p>
-    <p>Horaires <a href="https://data.opentransportdata.swiss/fr/dataset/timetable-2027-gtfs2020">opentransportdata.swiss</a> du 19.12.2026, prévisions et trajets via <a href="https://transport.opendata.ch/docs.html">transport.opendata.ch</a>. Données <a href="https://sitg.ge.ch/ressources/fonds-de-plan">SITG</a> du 24.12.2026, plan recadré et restylé, tracés TPG réassemblés.</p>
+    <p>Le guidage à pied utilise le réseau de Genève © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap et ses contributeurs</a> sous ODbL. Le calcul reste sur votre appareil. Vérifiez les accès et la signalisation sur place.</p>
+    <p>Horaires <a href="https://data.opentransportdata.swiss/fr/dataset/timetable-2027-gtfs2020">opentransportdata.swiss</a> du 19.12.2026, durées issues des <a href="https://data.opentransportdata.swiss/fr/dataset/ist-daten-v2">archives suisses</a>, prévisions et trajets via <a href="https://transport.opendata.ch/docs.html">transport.opendata.ch</a>. Données <a href="https://sitg.ge.ch/ressources/fonds-de-plan">SITG</a> du 24.12.2026, plan recadré et restylé, tracés TPG réassemblés.</p>
     <button id="feed" class="action">Passer aux horaires théoriques</button>
     <p><a href="demo.html">Ouvrir la simulation</a></p>
   </dialog>
