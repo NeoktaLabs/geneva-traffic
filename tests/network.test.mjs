@@ -3,10 +3,10 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {runInNewContext} from 'node:vm';
 
-const source=['data/geneva','data/line1','data/line11','data/line25','schedule','journeys']
+const source=['data/geneva','data/line1','data/line5','data/line8','data/line11','data/line25','schedule','journeys']
   .map(path=>readFileSync(path+'.js','utf8')).join('\n');
 const {geneva,routes,createSchedule,createJourneys,gpsPoint}=runInNewContext(source+
-  '\n;({geneva,routes:[line1,line11,line25],createSchedule,createJourneys,gpsPoint})',
+  '\n;({geneva,routes:[line1,line5,line8,line11,line25],createSchedule,createJourneys,gpsPoint})',
   {URLSearchParams,AbortSignal});
 const clock=createSchedule(routes[0]);
 for(const route of routes) {
@@ -75,4 +75,19 @@ test('Départs en ligne triés par heure prévue, annulation et cache',async()=>
   assert.equal(journeys.hhmm(rows[1].at),'10:06');
   await journeys.board(stop);
   assert.equal(calls,1);
+});
+
+test('Repères · chaque quai publié des lignes 5 et 8 est au bon emplacement',()=>{
+  const {stations}=geneva;
+  assert.equal(stations.filter(s=>s.quays.length).length,869);
+  assert.equal(stations.flatMap(s=>s.quays).length,1932);
+  for(const stop of stations) assert.equal(new Set(stop.quays.map(q=>q.code)).size,stop.quays.length);
+  for(const route of routes.filter(r=>['5','8'].includes(r.number))) {
+    for(const stop of Object.values(route.stops)) {
+      if(!stop.platform) continue;
+      const station=stations.find(s=>s.name===stop.name);
+      const quay=station.quays.find(q=>q.code===stop.platform);
+      assert.deepEqual(quay.xy,stop.xy);
+    }
+  }
 });

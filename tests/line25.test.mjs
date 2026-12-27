@@ -53,12 +53,13 @@ test('25 · un retard à un arrêt futur ne démontre pas le départ',async()=>{
   await tick();
   assert.equal(schedule.locate(read(722.95),722.95),null);
   assert.equal(schedule.locate(read(723.05),723.05),null);
-  read(723.25);
+  assert.equal(schedule.locate(read(723.25),723.25),null);
+  read(723.4);
   await tick();
-  assert.ok(schedule.locate(read(723.3),723.3));
+  assert.ok(schedule.locate(read(723.5),723.5));
 });
 
-test('25 vers Jardin Botanique · tracé de Perle du Lac et actualisation à 15 s',async()=>{
+test('25 vers Jardin Botanique · tracé de Perle du Lac et actualisation à 30 s',async()=>{
   const {read,calls}=replay(239);
   read(719);
   await tick();
@@ -69,6 +70,8 @@ test('25 vers Jardin Botanique · tracé de Perle du Lac et actualisation à 15 
   assert.deepEqual(schedule.locate(run,719).xy,route.stops[run.pattern.coords[pos.next-1]].xy);
   assert.equal(calls(),1);
   read(719.25);
+  assert.equal(calls(),1);
+  read(719.5);
   assert.equal(calls(),2);
   assert.equal(schedule.locate(run,720),null);
 });

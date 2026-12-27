@@ -27,8 +27,8 @@ for (const width of [1250,390,320]) {
     assert.ok(await fits());
     assert.equal(await text('#feedLabel'),'Hors ligne');
     assert.equal(await count('.station'),870);
-    assert.equal(await count('#lines button'),6);
-    for (const n of ['1','10','11','22','25']) {
+    assert.equal(await count('#lines button'),8);
+    for (const n of ['1','5','8','10','11','22','25']) {
       await page.click('#lines [data-line="'+n+'"]');
       const buses=page.locator('.marker');
       assert.ok(await buses.count()>0);
@@ -165,8 +165,10 @@ test('Prévisions, départs du réseau et correspondances, sans transmission de 
   assert.match(await page.innerText('#results'),/12 min.*Tram 14.*À pied.*2 min.*Bus 10/s);
   await page.context().setOffline(true);
   await page.waitForFunction(()=>document.getElementById('feedLabel').textContent==='Hors ligne');
-  assert.ok(requests.every(url=>url.origin==='https://transport.opendata.ch' &&
-    ['/v1/trip','/v1/stationboard','/v1/connections'].includes(url.pathname) && !/46\.216|6\.118/.test(url.href)));
+  assert.ok(requests.every(url=>!/46\.216|6\.118/.test(url.href) && (
+    (url.origin==='https://transport.opendata.ch' && ['/v1/trip','/v1/stationboard','/v1/connections'].includes(url.pathname)) ||
+    (url.origin==='https://app2.ge.ch' && url.pathname.endsWith('/SEGMENTS_INFOMOBILITE_LAST_RELATIONAL/FeatureServer/0/query'))
+  )));
   assert.equal(requests.filter(u=>u.searchParams.get('id')==='.ojp-92-10-H.1.TA.869.j27').length,1);
   assert.deepEqual(errors,[]);
 });
@@ -223,4 +225,121 @@ test('Jardin Botanique · le tableau retarde le 22 malgré une course encore à 
   assert.ok(requests.includes(trip.trip.id));
   assert.equal(requests.filter(id=>id==='8592843').length,1);
   assert.equal(await early.count(),0);
+  assert.deepEqual((await page.locator('.quay').allTextContents()).sort(),['P','U','V']);
+  await page.locator('#rows .quay-link').first().click();
+  const selected=page.locator('.quay[aria-pressed=true]:visible');
+  assert.equal(await selected.innerText(),'U');
+  assert.match(await page.innerText('#quayHint'),/22 vers Rondeau/);
+  stop.prognosis.platform='V';
+  await page.clock.setFixedTime(new Date('2026-12-24T10:32:52Z'));
+  await page.waitForSelector('.quay[aria-pressed=true]:text("V")');
+  assert.equal(await selected.innerText(),'V');
+  assert.match(await page.innerText('#quayHint'),/Quai V/);
+});
+
+test('Onglet masqué · contrôle à 30 s, reprise, trafic et désactivation',async t=>{
+  const page=await browser.newPage({viewport:{width:390,height:844},permissions:[]});
+  t.after(()=>page.close());
+  page.setDefaultTimeout(5000);
+  const epoch=Date.parse('2026-12-24T09:28:30Z');
+  let trips=0,traffic=0;
+  const errors=[];
+  page.on('pageerror',e=>errors.push(e.message));
+  await page.route(/^https:/,route=>{
+    const url=new URL(route.request().url());
+    const headers={'Access-Control-Allow-Origin':'*'};
+    if(url.host==='app2.ge.ch') {
+      traffic++;
+      return route.fulfill({headers,json:{spatialReference:{wkid:2056},features:[{
+        attributes:{etat:3,dateheure:epoch,indiceconfiance:100,tempsparcours:98,tempsparcoursfluide:'00 min 30 s'},
+        geometry:{paths:[[[2500000,1120000],[2500200,1119800]]]}
+      }]}});
+    }
+    if(url.searchParams.get('id')==='.ojp-92-10-H.1.TA.869.j27'){
+      trips++;
+      return route.fulfill({headers,path:'tests/fixtures/trip-869.json'});
+    }
+    return route.fulfill({headers,json:{trips:[]}});
+  });
+  async function hidden(value) {
+    await page.evaluate(hidden=>{
+      Object.defineProperty(document,'hidden',{configurable:true,value:hidden});
+      document.dispatchEvent(new Event('visibilitychange'));
+    },value);
+  }
+  await page.clock.setFixedTime(new Date(epoch));
+  await page.goto(pathToFileURL('index.html').href+'?ligne=10');
+  await page.waitForSelector('#roadLegend');
+  assert.equal(await page.innerText('#roadTime'),'10:28');
+  assert.equal(trips,1);
+  await hidden(true);
+  await page.clock.setFixedTime(new Date(epoch+29000));
+  await page.waitForTimeout(1100);
+  assert.equal(trips,1);
+  await page.clock.setFixedTime(new Date(epoch+30000));
+  await page.waitForTimeout(1200);
+  assert.equal(trips,2);
+  assert.equal(traffic,1);
+  await page.clock.setFixedTime(new Date(epoch+360000));
+  await hidden(false);
+  assert.ok(await page.isHidden('#roadLegend'));
+  await page.waitForTimeout(250);
+  assert.equal(trips,3);
+  assert.equal(traffic,2);
+  await page.click('#info');
+  await page.uncheck('#traffic');
+  await page.click('#feed');
+  await page.clock.setFixedTime(new Date(epoch+480000));
+  await page.waitForTimeout(1100);
+  assert.equal(traffic,2);
+  assert.equal(trips,3);
+  assert.deepEqual(errors,[]);
+});
+
+test('Carte en ligne · durée habituelle du 22 et arrêt de la consultation en mode horaire',async t=>{
+  const page=await browser.newPage({viewport:{width:390,height:844},permissions:[]});
+  t.after(()=>page.close());
+  page.setDefaultTimeout(5000);
+  const now=Date.parse('2026-12-24T10:34:20Z');
+  const external=[],tiles=[];
+  let requests=0;
+  await page.clock.setFixedTime(new Date(now));
+  await page.routeWebSocket('wss://carte.test/api/live',ws=>{
+    requests++;
+    const model={at:now,version:'20261219',slot:2,stats:{22:{'0-19':{all:[86,9]}}}};
+    const packet={at:now,checked:694.33,passed:-1,boardChecked:true,changes:[2,1,...Array(30).fill(1)]};
+    ws.send(JSON.stringify({at:now,version:model.version,model,trips:{'.ojp-92-22-I.1.TA.230.j27/2026-12-24':packet}}));
+    ws.onMessage(id=>{
+      if(id==='8592843') ws.send(JSON.stringify({id,board:{at:now,rows:[{
+        number:'22',destination:'Carouge GE, Rondeau',platform:'U',at:now+120000,delay:2
+      }]}}));
+    });
+  });
+  await page.route(/^https:/,route=>{
+    const url=new URL(route.request().url());
+    if(url.host==='carte.test' && !url.pathname.startsWith('/api/')) {
+      if(url.pathname.startsWith('/data/tiles/')) tiles.push(url.pathname);
+      return route.fulfill({path:'dist'+(url.pathname==='/'?'/index.html':url.pathname)});
+    }
+    external.push(url.href);
+    return route.abort();
+  });
+  await page.goto('https://carte.test/?ligne=22');
+  await page.waitForFunction(()=>document.getElementById('feedLabel').innerText==='Prévisions');
+  await page.click('#fit');
+  await page.click('.marker[title*="Sécheron, gare"]');
+  assert.match(await page.innerText('#selection'),/1 min 26 s sur 9 prévisions/);
+  assert.ok(tiles.length>0 && tiles.length<58);
+  assert.equal(new Set(tiles).size,tiles.length);
+  await page.fill('#search','Jardin Botanique');
+  await page.press('#search','Enter');
+  await page.waitForSelector('#rows :text("+2 min")');
+  assert.match(await page.innerText('#rows'),/Quai U/);
+  await page.clock.setFixedTime(new Date(now+91000));
+  await page.waitForFunction(()=>document.getElementById('positionLabel').innerText.includes('théoriques'));
+  assert.doesNotMatch(await page.innerText('#rows'),/\+2 min/);
+  await page.click('#info');
+  await page.click('#feed');
+  assert.equal(requests,1);
+  assert.deepEqual(external,[]);
 });

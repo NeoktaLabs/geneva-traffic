@@ -1,0 +1,464 @@
+{
+  "trips": [
+    {
+      "trip": {
+        "id": ".ojp-92-5-P.1.TA.178.j27",
+        "date": "2026-12-27"
+      },
+      "number": "5",
+      "operator": "TPG",
+      "to": "Genève-Aéroport, Terminal",
+      "cancelled": false,
+      "passList": [
+        {
+          "station": {
+            "name": "Thônex, Vallard"
+          },
+          "arrival": null,
+          "departure": "2026-12-27T13:10:00+0100",
+          "delay": null,
+          "platform": "L",
+          "prognosis": {
+            "platform": null,
+            "arrival": null,
+            "departure": null
+          }
+        },
+        {
+          "station": {
+            "name": "Thônex, Sous-Moulin"
+          },
+          "arrival": "2026-12-27T13:11:00+0100",
+          "departure": "2026-12-27T13:11:00+0100",
+          "delay": null,
+          "platform": "A",
+          "prognosis": {
+            "platform": null,
+            "arrival": null,
+            "departure": null
+          }
+        },
+        {
+          "station": {
+            "name": "Chêne-Bougeries,Coll.Claparède"
+          },
+          "arrival": "2026-12-27T13:12:00+0100",
+          "departure": "2026-12-27T13:12:00+0100",
+          "delay": null,
+          "platform": "G",
+          "prognosis": {
+            "platform": null,
+            "arrival": null,
+            "departure": null
+          }
+        },
+        {
+          "station": {
+            "name": "Chêne-Bougeries, Vallon"
+          },
+          "arrival": "2026-12-27T13:13:00+0100",
+          "departure": "2026-12-27T13:13:00+0100",
+          "delay": null,
+          "platform": "I",
+          "prognosis": {
+            "platform": null,
+            "arrival": null,
+            "departure": null
+          }
+        },
+        {
+          "station": {
+            "name": "Chêne-Bougeries, Malagnou"
+          },
+          "arrival": "2026-12-27T13:14:00+0100",
+          "departure": "2026-12-27T13:14:00+0100",
+          "delay": null,
+          "platform": "Y",
+          "prognosis": {
+            "platform": null,
+            "arrival": null,
+            "departure": null
+          }
+        },
+        {
+          "station": {
+            "name": "Genève, Florence"
+          },
+          "arrival": "2026-12-27T13:15:00+0100",
+          "departure": "2026-12-27T13:15:00+0100",
+          "delay": null,
+          "platform": "V",
+          "prognosis": {
+            "platform": null,
+            "arrival": null,
+            "departure": null
+          }
+        },
+        {
+          "station": {
+            "name": "Genève, Rieu"
+          },
+          "arrival": "2026-12-27T13:17:00+0100",
+          "departure": "2026-12-27T13:17:00+0100",
+          "delay": null,
+          "platform": "O",
+          "prognosis": {
+            "platform": null,
+            "arrival": null,
+            "departure": null
+          }
+        },
+        {
+          "station": {
+            "name": "Genève, Weber"
+          },
+          "arrival": "2026-12-27T13:18:00+0100",
+          "departure": "2026-12-27T13:18:00+0100",
+          "delay": null,
+          "platform": "M",
+          "prognosis": {
+            "platform": null,
+            "arrival": null,
+            "departure": null
+          }
+        },
+        {
+          "station": {
+            "name": "Genève, Muséum"
+          },
+          "arrival": "2026-12-27T13:19:00+0100",
+          "departure": "2026-12-27T13:19:00+0100",
+          "delay": null,
+          "platform": "C",
+          "prognosis": {
+            "platform": null,
+            "arrival": null,
+            "departure": null
+          }
+        },
+        {
+          "station": {
+            "name": "Genève, Florissant"
+          },
+          "arrival": "2026-12-27T13:21:00+0100",
+          "departure": "2026-12-27T13:21:00+0100",
+          "delay": null,
+          "platform": "S",
+          "prognosis": {
+            "platform": null,
+            "arrival": null,
+            "departure": null
+          }
+        },
+        {
+          "station": {
+            "name": "Genève, Place Claparède"
+          },
+          "arrival": "2026-12-27T13:23:00+0100",
+          "departure": "2026-12-27T13:23:00+0100",
+          "delay": null,
+          "platform": "N",
+          "prognosis": {
+            "platform": null,
+            "arrival": null,
+            "departure": null
+          }
+        },
+        {
+          "station": {
+            "name": "Genève, Hôpital"
+          },
+          "arrival": "2026-12-27T13:23:00+0100",
+          "departure": "2026-12-27T13:23:00+0100",
+          "delay": null,
+          "platform": "I",
+          "prognosis": {
+            "platform": null,
+            "arrival": null,
+            "departure": null
+          }
+        },
+        {
+          "station": {
+            "name": "Genève, Athénée"
+          },
+          "arrival": "2026-12-27T13:25:00+0100",
+          "departure": "2026-12-27T13:25:00+0100",
+          "delay": null,
+          "platform": "J",
+          "prognosis": {
+            "platform": null,
+            "arrival": null,
+            "departure": null
+          }
+        },
+        {
+          "station": {
+            "name": "Genève, Palais Eynard"
+          },
+          "arrival": "2026-12-27T13:26:00+0100",
+          "departure": "2026-12-27T13:26:00+0100",
+          "delay": null,
+          "platform": "S",
+          "prognosis": {
+            "platform": null,
+            "arrival": null,
+            "departure": null
+          }
+        },
+        {
+          "station": {
+            "name": "Genève, Place de Neuve"
+          },
+          "arrival": "2026-12-27T13:27:00+0100",
+          "departure": "2026-12-27T13:27:00+0100",
+          "delay": null,
+          "platform": "M",
+          "prognosis": {
+            "platform": null,
+            "arrival": null,
+            "departure": null
+          }
+        },
+        {
+          "station": {
+            "name": "Genève, Bel-Air"
+          },
+          "arrival": "2026-12-27T13:30:00+0100",
+          "departure": "2026-12-27T13:30:00+0100",
+          "delay": null,
+          "platform": "C",
+          "prognosis": {
+            "platform": null,
+            "arrival": null,
+            "departure": null
+          }
+        },
+        {
+          "station": {
+            "name": "Genève, Coutance"
+          },
+          "arrival": "2026-12-27T13:32:00+0100",
+          "departure": "2026-12-27T13:32:00+0100",
+          "delay": null,
+          "platform": "X",
+          "prognosis": {
+            "platform": null,
+            "arrival": null,
+            "departure": null
+          }
+        },
+        {
+          "station": {
+            "name": "Genève, gare Cornavin"
+          },
+          "arrival": "2026-12-27T13:35:00+0100",
+          "departure": "2026-12-27T13:35:00+0100",
+          "delay": null,
+          "platform": "J",
+          "prognosis": {
+            "platform": null,
+            "arrival": null,
+            "departure": null
+          }
+        },
+        {
+          "station": {
+            "name": "Genève, poste"
+          },
+          "arrival": "2026-12-27T13:36:00+0100",
+          "departure": "2026-12-27T13:36:00+0100",
+          "delay": null,
+          "platform": "T",
+          "prognosis": {
+            "platform": null,
+            "arrival": null,
+            "departure": null
+          }
+        },
+        {
+          "station": {
+            "name": "Genève, Baulacre"
+          },
+          "arrival": "2026-12-27T13:38:00+0100",
+          "departure": "2026-12-27T13:38:00+0100",
+          "delay": null,
+          "platform": "Y",
+          "prognosis": {
+            "platform": null,
+            "arrival": null,
+            "departure": null
+          }
+        },
+        {
+          "station": {
+            "name": "Genève, Vidollet"
+          },
+          "arrival": "2026-12-27T13:40:00+0100",
+          "departure": "2026-12-27T13:40:00+0100",
+          "delay": null,
+          "platform": "U",
+          "prognosis": {
+            "platform": null,
+            "arrival": null,
+            "departure": null
+          }
+        },
+        {
+          "station": {
+            "name": "Genève, Vermont"
+          },
+          "arrival": "2026-12-27T13:40:00+0100",
+          "departure": "2026-12-27T13:40:00+0100",
+          "delay": null,
+          "platform": "O",
+          "prognosis": {
+            "platform": null,
+            "arrival": null,
+            "departure": null
+          }
+        },
+        {
+          "station": {
+            "name": "Genève, Varembé"
+          },
+          "arrival": "2026-12-27T13:42:00+0100",
+          "departure": "2026-12-27T13:42:00+0100",
+          "delay": null,
+          "platform": "S",
+          "prognosis": {
+            "platform": null,
+            "arrival": null,
+            "departure": null
+          }
+        },
+        {
+          "station": {
+            "name": "Genève, Nations"
+          },
+          "arrival": "2026-12-27T13:43:00+0100",
+          "departure": "2026-12-27T13:43:00+0100",
+          "delay": null,
+          "platform": "E",
+          "prognosis": {
+            "platform": null,
+            "arrival": null,
+            "departure": null
+          }
+        },
+        {
+          "station": {
+            "name": "Genève, Appia/CICR"
+          },
+          "arrival": "2026-12-27T13:45:00+0100",
+          "departure": "2026-12-27T13:45:00+0100",
+          "delay": null,
+          "platform": "N",
+          "prognosis": {
+            "platform": null,
+            "arrival": null,
+            "departure": null
+          }
+        },
+        {
+          "station": {
+            "name": "Genève, OMS-BIT"
+          },
+          "arrival": "2026-12-27T13:47:00+0100",
+          "departure": "2026-12-27T13:47:00+0100",
+          "delay": null,
+          "platform": "L",
+          "prognosis": {
+            "platform": null,
+            "arrival": null,
+            "departure": null
+          }
+        },
+        {
+          "station": {
+            "name": "Genève, Jardin des Nations/BIT"
+          },
+          "arrival": "2026-12-27T13:48:00+0100",
+          "departure": "2026-12-27T13:48:00+0100",
+          "delay": null,
+          "platform": "S",
+          "prognosis": {
+            "platform": null,
+            "arrival": null,
+            "departure": null
+          }
+        },
+        {
+          "station": {
+            "name": "Grand-Saconnex, Le Pommier"
+          },
+          "arrival": "2026-12-27T13:50:00+0100",
+          "departure": "2026-12-27T13:50:00+0100",
+          "delay": null,
+          "platform": "F",
+          "prognosis": {
+            "platform": null,
+            "arrival": null,
+            "departure": null
+          }
+        },
+        {
+          "station": {
+            "name": "Grand-Saconnex, place"
+          },
+          "arrival": "2026-12-27T13:52:00+0100",
+          "departure": "2026-12-27T13:53:00+0100",
+          "delay": null,
+          "platform": "D",
+          "prognosis": {
+            "platform": null,
+            "arrival": null,
+            "departure": null
+          }
+        },
+        {
+          "station": {
+            "name": "Grand-Saconnex, Palexpo"
+          },
+          "arrival": "2026-12-27T13:55:00+0100",
+          "departure": "2026-12-27T13:55:00+0100",
+          "delay": null,
+          "platform": "U",
+          "prognosis": {
+            "platform": null,
+            "arrival": null,
+            "departure": null
+          }
+        },
+        {
+          "station": {
+            "name": "Genève-Aéroport, gare-Arena"
+          },
+          "arrival": "2026-12-27T13:58:00+0100",
+          "departure": "2026-12-27T13:58:00+0100",
+          "delay": null,
+          "platform": "I",
+          "prognosis": {
+            "platform": null,
+            "arrival": null,
+            "departure": null
+          }
+        },
+        {
+          "station": {
+            "name": "Genève-Aéroport, Terminal"
+          },
+          "arrival": "2026-12-27T13:59:00+0100",
+          "departure": null,
+          "delay": null,
+          "platform": "C",
+          "prognosis": {
+            "platform": null,
+            "arrival": null,
+            "departure": null
+          }
+        }
+      ]
+    }
+  ]
+}

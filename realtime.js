@@ -1,6 +1,33 @@
 // Prévisions par course. Les horaires d'origine restent immuables.
-function createRealtime(route,schedule,pool={running:0,retryAt:0}) {
-  const refresh = 45000, expiration = 90000;
+// Deux requêtes de course à la fois, même pendant une reprise après suspension.
+// La file se vide au fil des réponses, indépendamment du rythme de dessin.
+function createTripPool() {
+  const queue=[];
+  const pool={running:0,retryAt:0,enqueue,clear};
+  function clear() {
+    for(const job of queue.splice(0)) job.entry.pending=false;
+  }
+  function enqueue(job) {
+    job.entry.pending=true;
+    queue.push(job);
+    queue.sort((a,b)=>b.priority-a.priority || a.entry.next-b.entry.next);
+    drain();
+  }
+  function drain() {
+    while(pool.running<2 && queue.length) {
+      const job=queue.shift();
+      const now=job.clock();
+      if(now<pool.retryAt || now-job.created>=30000 || now<job.created) {
+        job.entry.pending=false;
+        continue;
+      }
+      job.start(now-job.created).finally(drain);
+    }
+  }
+  return pool;
+}
+function createRealtime(route,schedule,sharedPool) {
+  const refresh = 30000, expiration = 90000;
   const fields = ['arrival','departure'];
 
   // Minutes civiles écoulées depuis le début du jour de service, y compris après minuit.
@@ -47,11 +74,45 @@ function createRealtime(route,schedule,pool={running:0,retryAt:0}) {
     return available ? {times,changes,platforms} : null;
   }
 
+  function originAt(run,rows) {
+    const match=rows.find(d=>d.trip?.id===run.id && d.trip.date===run.serviceDate &&
+      d.operator==='TPG' && d.number===route.number && d.destination===run.headsign &&
+      Number.isFinite(d.planned) && minuteOf(new Date(d.planned).toISOString(),run.serviceDate)===run.times[0][1]);
+    if(match && match.delay!=null && Math.abs(match.delay)<=180) {
+      return minuteOf(new Date(match.at).toISOString(),run.serviceDate);
+    }
+  }
+
+  // Le serveur a déjà vérifié la date, la course et les arrêts. Le navigateur
+  // recalcule les heures à partir des mêmes horaires, sans inventer de départ.
+  function shared(run,packet,minute,now) {
+    if(!packet || now-packet.at>=90000 || packet.at>now+30000) {
+      return minute>=run.begin && minute<run.finish ? {...run,departureUncertain:true} : run;
+    }
+    if(packet.cancelled) return {...run,cancelled:true};
+    if(packet.changes?.length!==run.times.length) return {...run,departureUncertain:true};
+    const changes=packet.changes.map(c=>Array.isArray(c)?c:[c,c]);
+    const times=run.times.map(([a,d,pickup],i)=>{
+      const [x,y]=changes[i];
+      return [a+(x??y??0),d+(y??x??0),pickup];
+    });
+    const platforms=run.pattern.ids.map((id,i)=>packet.quays?.[i]||route.stops[id].platform);
+    const current=apply(run,{update:{times,changes,platforms},received:packet.at,lastPassed:packet.passed});
+    const checked=Math.min(minute-run.shift,packet.checked);
+    const revised=changes.some((pair,i)=>pair.some((v,j)=>v!=null && v!==0 && times[i][j]<=checked));
+    const due=Math.max(run.times[0][1],packet.origin??-Infinity,times[0][1]);
+    const nearStart=minute-run.shift<Math.max(due+Math.max(1,run.times[1][0]-run.times[0][1]),times[1][0]);
+    if(!revised || (nearStart && (changes[0][1]==null || checked<due || due>times[0][1] || !packet.boardChecked))) {
+      current.departureUncertain=true;
+    }
+    return current;
+  }
+
   function apply(run,entry) {
     const update=entry?.update;
     if (!update) return run;
     if (update.cancelled) return {...run,cancelled:true,received:entry.received};
-    return {...run,...update,received:entry.received,
+    return {...run,...update,received:entry.received,lastPassed:entry.lastPassed,
       begin:run.shift+update.times[0][1],finish:run.shift+update.times.at(-1)[0]};
   }
 
@@ -68,19 +129,15 @@ function createRealtime(route,schedule,pool={running:0,retryAt:0}) {
 
   function create(request=fetch, clock=Date.now, boardFor=null) {
     const cache = new Map();
+    const pool=sharedPool || createTripPool();
 
     // Un numéro de ligne ou un terminus seuls ne suffisent pas pour identifier un départ.
     async function checkOrigin(run,entry) {
       entry.checking=true;
-      entry.nextBoard=clock()+20000;
+      entry.nextBoard=clock()+refresh;
       try {
         const rows=await boardFor(route.stops[run.pattern.ids[0]].name);
-        const match=rows.find(d=>d.trip?.id===run.id && d.trip.date===run.serviceDate &&
-          d.operator==='TPG' && d.number===route.number && d.destination===run.headsign &&
-          Number.isFinite(d.planned) && minuteOf(new Date(d.planned).toISOString(),run.serviceDate)===run.times[0][1]);
-        if(match && match.delay!=null && Math.abs(match.delay)<=180) {
-          entry.origin=minuteOf(new Date(match.at).toISOString(),run.serviceDate);
-        }
+        entry.origin=originAt(run,rows)??entry.origin;
       } catch {
         // Une erreur ou une disparition du tableau ne prouve pas un départ.
       } finally {
@@ -89,11 +146,11 @@ function createRealtime(route,schedule,pool={running:0,retryAt:0}) {
       }
     }
 
-    async function load(run,entry,minute,priority) {
+    async function load(run,entry,minute) {
       pool.running++;
       entry.pending=true;
       entry.started=clock();
-      entry.next=entry.started+(priority?15000:refresh);
+      entry.next=entry.started+refresh;
       const requestedMinute=minute-run.shift;
       const params=new URLSearchParams({id:run.id,date:run.serviceDate});
       try {
@@ -106,7 +163,21 @@ function createRealtime(route,schedule,pool={running:0,retryAt:0}) {
         }
         if (!response.ok) throw Error('HTTP '+response.status);
         const update=decode(run,await response.json());
+        // Le navigateur a pu geler la page pendant la requête.
+        if(clock()-entry.started>=refresh) return;
         if(update?.changes?.[0][1]!=null) entry.tripStart=update.times[0][1];
+        // Un passage reste probable. Comparer deux lectures de la même course
+        // et retirer ce repère dès qu'une heure est repoussée dans le futur.
+        const previous=entry.update;
+        entry.lastPassed=-1;
+        if(previous?.times && update?.times && clock()-entry.received<expiration &&
+           requestedMinute>entry.requestedMinute) {
+          for(let i=0;i<update.times.length-1;i++) {
+            if(update.times[i][1]>requestedMinute) break;
+            if(update.changes[i][1]!=null && previous.changes[i][1]!=null &&
+               previous.times[i][1]===update.times[i][1]) entry.lastPassed=i;
+          }
+        }
         entry.update=update;
         entry.requestedMinute=requestedMinute;
         entry.received=clock();
@@ -127,7 +198,7 @@ function createRealtime(route,schedule,pool={running:0,retryAt:0}) {
         if (!entry.pending && !entry.checking && now-entry.next>expiration && !(now<entry.holdUntil)) cache.delete(key);
       }
       let loading=false,failed=now<pool.retryAt;
-      const queue=[];
+      const candidates=[];
       const adjusted=runs.map(run=>{
         let entry=cache.get(run.key);
         let current=fresh(entry) ? apply(run,entry) : run;
@@ -155,12 +226,8 @@ function createRealtime(route,schedule,pool={running:0,retryAt:0}) {
             const active=current.begin<=minute && current.finish>minute;
             const approachStart=current.times.at(-3)?.[1] ?? current.times[0][1];
             const approaching=active && minute>=approachStart+run.shift;
-            const priority=nearStart || catchUp || approaching || selectedKey===run.key;
-            // Une course qui vient d'entrer dans la zone prioritaire peut déjà être due.
-            const dueAt=priority ? Math.min(entry.next,(entry.started??-Infinity)+15000) : entry.next;
-            if(!entry.pending && now>=dueAt && pool.running<2) {
-              queue.push({run,entry,priority,active});
-            }
+            const priority=selectedKey===run.key ? 3 : (nearStart || catchUp || approaching) ? 2 : active ? 1 : 0;
+            if(!entry.pending && now>=entry.next) candidates.push({run,entry,priority});
           }
           // Une prévision obtenue avant le départ ne prouve pas que le bus est parti.
           // Dans le doute, ne pas inventer sa position, même au quai.
@@ -183,12 +250,13 @@ function createRealtime(route,schedule,pool={running:0,retryAt:0}) {
         }
         return current;
       });
-      // Priorité aux bus en circulation, puis aux données les plus anciennes.
-      queue.sort((a,b)=>Number(b.priority)-Number(a.priority) || Number(b.active)-Number(a.active) || a.entry.next-b.entry.next);
-      for(const {run,entry,priority} of queue.slice(0,2-pool.running)) load(run,entry,minute,priority);
+      candidates.sort((a,b)=>b.priority-a.priority || a.entry.next-b.entry.next);
+      for(const {run,entry,priority} of candidates) {
+        pool.enqueue({entry,priority,clock,created:now,start:elapsed=>load(run,entry,minute+elapsed/60000)});
+      }
       return {runs:adjusted,loading,failed};
     }
     return {read};
   }
-  return {create,decode,apply};
+  return {create,decode,apply,originAt,shared};
 }

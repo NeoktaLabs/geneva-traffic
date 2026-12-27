@@ -1,18 +1,24 @@
 {
   "name": "geneva-transit",
   "private": true,
+  "type": "module",
   "scripts": {
     "data": "python3 scripts/extract.py && node scripts/import.mjs",
+    "pretest": "npm run build",
+    "test:load": "npm run build && node scripts/load-test.mjs",
     "test": "node --test tests/*.test.mjs",
     "download": "sh scripts/download.sh",
     "build": "node scripts/build.mjs",
-    "dev": "wrangler dev --local --ip 127.0.0.1"
+    "dev": "wrangler dev --config wrangler.worker.jsonc --local --ip 127.0.0.1",
+    "deploy": "wrangler deploy --config wrangler.worker.jsonc"
   },
   "devDependencies": {
     "@mapbox/vector-tile": "^3.0.0",
+    "miniflare": "^5.20261217.1",
     "pbf": "^5.2.1",
     "playwright-core": "^1.66.1",
     "proj4": "^2.23.0",
-    "wrangler": "^4.177.0"
+    "wrangler": "^4.177.0",
+    "ws": "^8.23.1"
   }
 }

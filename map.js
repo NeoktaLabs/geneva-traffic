@@ -1,9 +1,21 @@
 // Plan local en mètres MN95. Les pictogrammes HTML gardent leur taille au zoom.
-function createMap(root, selectStop, short) {
+function createMap(root, selectStop, short, selectQuay) {
   const canvas = root.querySelector('canvas'), ctx = canvas.getContext('2d');
-  const tiles = [...geneva.region,...geneva.tiles].map(tile => ({...tile, paths:Object.fromEntries(
-    Object.entries(tile.paths).map(([key,d])=>[key,new Path2D(d)])
-  )}));
+  const tiles=[...geneva.region,...geneva.tiles];
+  const pathsOf=paths=>Object.fromEntries(Object.entries(paths).map(([key,d])=>[key,new Path2D(d)]));
+  let fetching=0;
+  function pathsFor(tile) {
+    if(tile.drawing) return tile.drawing;
+    if(tile.paths) return tile.drawing=pathsOf(tile.paths);
+    if(!tile.url || tile.pending || fetching>=6 || tile.retry>Date.now()) return;
+    tile.pending=true;
+    fetching++;
+    fetch(tile.url,{signal:AbortSignal.timeout(10000),credentials:'omit',referrerPolicy:'no-referrer'})
+      .then(r=>{if(!r.ok) throw Error();return r.json()})
+      .then(data=>{tile.drawing=pathsOf(data)})
+      .catch(()=>{tile.retry=Date.now()+30000;setTimeout(requestDraw,30000)})
+      .finally(()=>{fetching--;tile.pending=false;requestDraw()});
+  }
   const first=geneva.region[0],last=geneva.region.at(-1),size=last.size;
   const start=geneva.tiles[0],end=geneva.tiles.at(-1);
   const districts = [
@@ -16,8 +28,8 @@ function createMap(root, selectStop, short) {
     ['Lac Léman',1440,1340],['Rhône',-1970,2180]
   ];
   let width,height,cx,cy,scale,base,links=[],selected='',stations=[],vehicles=[],position=null;
-  let zoomLimit=1,dirty=false,autoCenter=true;
-  let highlighted=null;
+  let zoomLimit=3,dirty=false,autoCenter=true;
+  let highlighted=null,traffic=null,quays=[],quayCode=null;
   const $=id=>document.getElementById(id);
   const mobile=()=>innerWidth<=760;
   const me=$('me');
@@ -65,10 +77,12 @@ function createMap(root, selectStop, short) {
     ctx.scale(scale,scale);
     ctx.translate(-cx,-cy);
     ctx.lineJoin = ctx.lineCap = 'round';
-    for (const {x,y,paths,size} of tiles) {
+    for (const tile of tiles) {
+      const {x,y,size}=tile;
       if (x>cx+dx || y>cy+dy || x+size<cx-dx || y+size<cy-dy) continue;
       ctx.save();
-      if (size>start.size) {
+      if(scale<.07 && size===start.size) {ctx.restore();continue}
+      if (scale>=.07 && size>start.size) {
         if(cx-dx>=start.x && cy-dy>=start.y && cx+dx<=end.x+start.size && cy+dy<=end.y+start.size) {
           ctx.restore();
           continue;
@@ -79,6 +93,8 @@ function createMap(root, selectStop, short) {
         ctx.rect(start.x,start.y,end.x+start.size-start.x,end.y+start.size-start.y);
         ctx.clip('evenodd');
       }
+      const paths=pathsFor(tile);
+      if(!paths) {ctx.restore();continue}
       ctx.translate(x,y);
       ctx.beginPath();
       ctx.rect(-0.5,-0.5,size+1,size+1);
@@ -91,10 +107,29 @@ function createMap(root, selectStop, short) {
       for (const [key,stroke,w] of [['rail','rail',1.4],['street','road',2.2],['road','road',4.6]]) {
         if (!paths[key]) continue;
         ctx.strokeStyle=color(stroke);
-        ctx.lineWidth=w*Math.max(.7,scale/.2)/scale;
+        ctx.lineWidth=w*Math.min(6,Math.max(.7,scale/.2))/scale;
         ctx.stroke(paths[key]);
       }
       ctx.restore();
+    }
+    // Route ralentie ou dense. Décaler vers la droite dans le sens de
+    // circulation pour garder le tracé du bus et le sens opposé lisibles.
+    if(traffic) {
+      for(const level of [2,3]) {
+        ctx.strokeStyle=level===2?'#f36a65':'#ae1639';
+        ctx.lineWidth=(scale>.18?5:3.5)/scale;
+        for(const road of traffic.roads) {
+          if(road.level!==level) continue;
+          ctx.beginPath();
+          const pts=road.points;
+          for(let i=0;i<pts.length;i++) {
+            const [x,y]=pts[i],a=pts[Math.max(i-1,0)],b=pts[Math.min(i+1,pts.length-1)];
+            const dx=b[0]-a[0],dy=b[1]-a[1],offset=ctx.lineWidth*.62/(Math.hypot(dx,dy)||1);
+            ctx.lineTo(x-dy*offset,y+dx*offset);
+          }
+          ctx.stroke();
+        }
+      }
     }
     for (const {path,approx,color} of links) {
       ctx.beginPath();
@@ -122,10 +157,35 @@ function createMap(root, selectStop, short) {
     }
     ctx.restore();
     drawLabels(color);
+    placeQuays();
     placeVehicles();
     if(position) place(me,position);
     $('plus').disabled=scale>=zoomLimit;
     $('minus').disabled=scale<=base;
+  }
+  function placeQuays() {
+    const used=[];
+    for(const q of quays) {
+      const [x,y]=screen(q.xy);
+      const active=q.code===quayCode;
+      q.button.hidden=x<0 || x>width || y<0 || y>height || (scale<.22 && !active);
+      if(q.button.hidden) continue;
+      let px=x,py=y;
+      for(let k=0;k<40 && used.some(([u,v])=>Math.hypot(px-u,py-v)<32);k++) {
+        const a=k*2.4,r=32+Math.floor(k/8)*16;
+        px=x+r*Math.cos(a);
+        py=y+r*Math.sin(a);
+      }
+      used.push([px,py]);
+      q.button.style.left=px+'px';
+      q.button.style.top=py+'px';
+      q.button.setAttribute('aria-pressed',String(active));
+      if(px!==x || py!==y) {
+        ctx.beginPath();ctx.moveTo(x,y);ctx.lineTo(px,py);
+        ctx.strokeStyle=palette.maptext;ctx.lineWidth=1.5;ctx.stroke();
+        ctx.beginPath();ctx.arc(x,y,3,0,Math.PI*2);ctx.fillStyle=palette.maptext;ctx.fill();
+      }
+    }
   }
   function placeVehicles() {
     // Écarter légèrement les bus qui se croisent pour garder chaque bouton accessible.
@@ -163,11 +223,12 @@ function createMap(root, selectStop, short) {
     for (const s of stations) {
       const [x,y]=screen(s.xy);
       const show=selected===s.name || s.main || scale>.25;
-      const hidden = !show || x<0 || y<0 || x>width || y>height;
+      const hidden = (selected===s.name && quays.length>0 && scale>=.22) || !show || x<0 || y<0 || x>width || y>height;
+      const pressed=String(selected===s.name);
+      if(s.button.getAttribute('aria-pressed')!==pressed) s.button.setAttribute('aria-pressed',pressed);
       if(s.button.hidden!==hidden) s.button.hidden=hidden;
       if(hidden) continue;
       place(s.button,s.xy);
-      s.button.setAttribute('aria-pressed',String(selected===s.name));
       occupied.push([x-7,y-7,x+7,y+7]);
       visible.push({...s,x,y});
     }
@@ -332,10 +393,38 @@ function createMap(root, selectStop, short) {
   new ResizeObserver(resize).observe(root);
   matchMedia('(prefers-color-scheme: dark)').addEventListener('change',()=>{theme();draw()});
   return {setRoutes,fit,focus,
+    setTraffic(data) {
+      if(traffic===data) return;
+      traffic=data;
+      requestDraw();
+    },
     highlight(stop) {
       highlighted=null;
       selected=stop?.name||'';
-      if(stop && contains(stop.xy)) focus(stop.xy);
+      quayCode=null;
+      quays=(stop?.quays||[]).map(q=>{
+        const button=document.createElement('button');
+        button.className='quay';
+        button.textContent=q.code;
+        button.setAttribute('aria-label',stop.name+' · Quai '+q.code);
+        button.onclick=()=>selectQuay(q.code);
+        return {...q,button};
+      });
+      $('quays').replaceChildren(...quays.map(q=>q.button));
+      if(stop && contains(stop.xy) && quays.length) {
+        const xs=quays.map(q=>q.xy[0]),ys=quays.map(q=>q.xy[1]);
+        const w=Math.max(...xs)-Math.min(...xs),h=Math.max(...ys)-Math.min(...ys);
+        const v=viewport();
+        scale=clamp(Math.min((v.w-110)/(w||1),(v.h-68)/(h||1),1.6),.25,zoomLimit);
+        focus([Math.min(...xs)+w/2,Math.min(...ys)+h/2],.25);
+      }
+      else if(stop && contains(stop.xy)) focus(stop.xy);
+      else requestDraw();
+    },
+    showQuay(code) {
+      quayCode=code;
+      quays.sort((a,b)=>Number(b.code===code)-Number(a.code===code));
+      if(code) focus(quays[0].xy,2.2);
       else requestDraw();
     },
     update(list,key) {

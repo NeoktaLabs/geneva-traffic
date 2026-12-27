@@ -50,14 +50,27 @@ function createSchedule(route) {
       return total;
     });
   }
-  function locate(run,minute) {
+  function locate(run,minute,traffic=null,model=null) {
     if (run.cancelled || run.departureUncertain || minute<run.begin || minute>=run.finish) return null;
     const m = minute-run.shift;
     // En cas d'horaires identiques, passer directement au dernier arrêt de la minute.
     const next = run.times.findIndex(([arrival])=>arrival>m);
     const depart = run.times[next-1][1], arrive = run.times[next][0];
-    const {path,lengths} = segments[run.pattern.links[next-1]];
-    const d = Math.max(0,(m-depart)/(arrive-depart))*lengths.at(-1);
+    const segment=segments[run.pattern.links[next-1]];
+    const {path,lengths}=segment;
+    const progress=Math.max(0,(m-depart)/(arrive-depart));
+    const linear=progress*lengths.at(-1);
+    const typical=model && travelSlot(run.serviceDate,depart)===model.slot ?
+      segmentHistory(route,run,next-1,traffic,model.stats[route.number]) : null;
+    let d=linear;
+    if(traffic && segment.source===route.number && run.changes?.[next][0]!=null &&
+       run.changes[next-1][1]!=null) {
+      const planned=trips[run.id].times;
+      const normal=planned[next][0]-planned[next-1][1];
+      // Un trajet habituellement plus long réduit la part attribuée au trafic du jour.
+      const baseline=typical ? Math.max(normal,typical.minutes) : normal;
+      d=traffic.distance(segment,progress,baseline,arrive-depart);
+    }
     const i = lengths.findIndex((len,j)=>j>0 && len>=d);
     const fraction = (d-lengths[i-1])/(lengths[i]-lengths[i-1]);
     const xy = path[i].map((x,j)=>path[i-1][j]+(x-path[i-1][j])*fraction);
@@ -66,7 +79,7 @@ function createSchedule(route) {
     while (from>0 && lengths[from]>d-24) from--;
     while (to<path.length-1 && lengths[to]<d+24) to++;
     const bearing=Math.atan2(path[to][1]-path[from][1],path[to][0]-path[from][0]);
-    return {run,next,xy,bearing,waiting:m<depart};
+    return {run,next,xy,bearing,typical,waiting:m<depart,trafficAdjusted:Math.abs(d-linear)>1};
   }
   function departures(runs,name,minute) {
     const result = [];

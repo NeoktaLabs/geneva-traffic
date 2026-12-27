@@ -68,7 +68,8 @@ function route(number, destination) {
 const servette = route('14','Vailly');
 const jonction = route('02','Plage');
 const destinations = {
-  1:['Jardin Botanique','Hôpital Trois-Chêne'],10:['Rive','Terminal'],
+  1:['Jardin Botanique','Hôpital Trois-Chêne'],
+  5:['Terminal','Vallard'],8:['Veyrier, douane','Palexpo'],10:['Rive','Terminal'],
   11:['Eaux-Vives, gare','Jardin Botanique'],22:['Rondeau','Jardin Botanique'],
   25:['Jardin Botanique','Vallard']
 };
@@ -167,8 +168,9 @@ for(let y=3;y<=6;y++) for(let x=2;x<=5;x++) region.push(loadTile(4,x,y));
 // Grille locale pour convertir la position GPS en MN95 par interpolation bilinéaire.
 const grid=Array.from({length:46},(_,j)=>Array.from({length:61},(_,i)=>
   project(5.85+i/100,45.98+j/100)));
-const stations=read('stations').map(({id,name,points})=>{
+const stations=read('stations').map(({id,name,points,platforms})=>{
   const xy=[0,1].map(i=>Math.round(points.reduce((sum,p)=>sum+project(...p)[i],0)/points.length));
-  return {id,name,xy};
+  const quays=platforms.map(([code,lon,lat])=>({code,xy:project(lon,lat)}));
+  return {id,name,xy,quays};
 });
 save('geneva',{tiles,region,stations,grid});

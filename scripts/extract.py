@@ -32,7 +32,7 @@ def minutes(value):
     return hour * 60 + minute
 
 
-numbers = {'1', '10', '11', '22', '25'}
+numbers = {'1', '5', '8', '10', '11', '22', '25'}
 feed = next(rows('feed_info'))
 start, end = day(feed['feed_start_date']), day(feed['feed_end_date'])
 agency, = (a for a in rows('agency') if a['agency_name'] == 'Transports Publics Genevois')
@@ -79,7 +79,9 @@ for s in rows('stops',network):
         stops[s['stop_id']] = stop
     code=s['didok']
     if code:
-        stations.setdefault(code,dict(id=code,name=stop['name'],points=[]))['points'].append([stop['lon'],stop['lat']])
+        stations.setdefault(code,dict(id=code,name=stop['name'],points=[],platforms=[]))['points'].append([stop['lon'],stop['lat']])
+        if stop['platform']:
+            stations[code]['platforms'].append([stop['platform'],stop['lon'],stop['lat']])
 assert stops.keys() == stop_ids
 (cache / 'stations.json').write_text(json.dumps(list(stations.values()),ensure_ascii=False))
 for number in sorted(numbers):

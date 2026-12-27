@@ -96,8 +96,10 @@ test('Jardin Botanique · aucun faux départ à 11 h 32, nouvelle lecture après
   await tick();
   assert.equal(read(694.01),null);
   assert.equal(read(694.3),null);
+  assert.equal(calls.length,2);
+  assert.equal(read(694.4),null);
   await tick();
-  const pos=read(694.4);
+  const pos=read(694.5);
   assert.equal(pos.run.begin,694);
   assert.equal(pos.next,1);
   assert.equal(pos.run.times[1][0],695);

@@ -75,7 +75,7 @@ test('Le cache limite les appels et écarte les prévisions périmées après un
   read();
   await tick();
   assert.equal(read().runs[0].finish,639);
-  clock+=44000;
+  clock+=29000;
   read();
   assert.equal(calls,1);
   clock+=1000;
@@ -84,7 +84,7 @@ test('Le cache limite les appels et écarte les prévisions périmées après un
   assert.equal(calls,2);
   assert.equal(read().failed,true);
   assert.equal(read().runs[0].finish,639);
-  clock+=46000;
+  clock+=61000;
   assert.equal(read().runs[0],run);
 });
 
@@ -104,4 +104,52 @@ test('Après minuit, la requête conserve la date de service et respecte HTTP 42
   clock+=41000;
   feed.read([night],night.begin,'');
   assert.equal(calls,2);
+});
+
+test('Deux relevés concordants, puis correction du dernier passage probable',async()=>{
+  let now=100000;
+  const response=structuredClone(sample);
+  const feed=realtime.create(async()=>({ok:true,json:async()=>response}),()=>now);
+  const read=minute=>feed.read([run],minute,'').runs[0];
+  read(626);
+  await tick();
+  assert.equal(read(626).lastPassed,-1);
+  now+=30000;
+  read(626.5);
+  await tick();
+  assert.equal(read(626.5).lastPassed,10);
+  const stop=response.trips[0].passList[10];
+  stop.prognosis.departure='2026-12-24T10:28:00+0100';
+  now+=30000;
+  read(627);
+  await tick();
+  const revised=read(627);
+  assert.equal(revised.lastPassed,9);
+  assert.equal(schedule.locate(revised,627).waiting,true);
+});
+
+test('Les courses sont traitées par deux, sans perdre celles en attente',async()=>{
+  let running=0,peak=0,calls=0;
+  const feed=realtime.create(async()=>{
+    calls++;peak=Math.max(peak,++running);
+    await tick();
+    running--;
+    return {ok:true,json:async()=>({trips:[]})};
+  },()=>90000);
+  const runs=Array.from({length:7},(_,i)=>({...run,key:'test'+i}));
+  feed.read(runs,626,'');
+  feed.read(runs,626,'');
+  for(let i=0;i<7;i++) await tick();
+  assert.equal(peak,2);
+  assert.equal(calls,7);
+});
+
+test('Une réponse suspendue ne redevient pas fraîche au réveil',async()=>{
+  let now=100000,resolve;
+  const feed=realtime.create(()=>new Promise(done=>{resolve=done}),()=>now);
+  feed.read([run],626,'');
+  now+=120000;
+  resolve({ok:true,json:async()=>sample});
+  await tick();
+  assert.equal(feed.read([run],628,'',false).runs[0],run);
 });

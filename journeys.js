@@ -26,7 +26,7 @@ function createJourneys(stations,clock,request=fetch) {
   async function api(method,params) {
     const url='https://transport.opendata.ch/v1/'+method+'?'+new URLSearchParams(params);
     const old=cache.get(url);
-    if(old && Date.now()-old.time<(method==='stationboard'?20000:45000)) return old.promise;
+    if(old && Date.now()-old.time<(method==='stationboard'?30000:45000)) return old.promise;
     const promise=request(url,{credentials:'omit',referrerPolicy:'no-referrer',cache:'no-store',signal:AbortSignal.timeout(10000)})
       .then(r=>{if(!r.ok) throw Error('HTTP '+r.status);return r.json()});
     cache.set(url,{time:Date.now(),promise});
@@ -66,11 +66,15 @@ function createJourneys(stations,clock,request=fetch) {
           'À pied jusqu’à '+dest+(section.walk?.duration?' · '+Math.ceil(section.walk.duration/60)+' min':'');
       });
       if(legs.includes(null)) continue;
-      result.push({start:hhmm(start),end:hhmm(end),minutes:Math.ceil((end-start)/60000),legs});
+      const first=c.sections[0],j=first?.journey;
+      const platform=j && (first.departure?.prognosis?.platform || first.departure?.platform ||
+        c.from.prognosis?.platform || c.from.platform);
+      result.push({start:hhmm(start),end:hhmm(end),minutes:Math.ceil((end-start)/60000),legs,platform,
+        departure:j && {number:j.number||j.name,destination:j.to,key:j.trip?.id && j.trip.id+'/'+j.trip.date}});
     }
     return result.slice(0,3);
   }
-  // Solution de repli sur les cinq lignes embarquées, sans changement.
+  // Solution de repli sur les sept lignes embarquées, sans changement.
   function direct(routes,from,to,minute) {
     const results=[];
     for(const route of routes) {
@@ -80,6 +84,8 @@ function createJourneys(stations,clock,request=fetch) {
         if(dest<0) continue;
         const end=run.times[dest][0]+run.shift;
         results.push({at,start:clock.time(at),end:clock.time(end),minutes:Math.ceil(end-at),
+          platform:run.platforms?.[index]||route.stops[run.pattern.ids[index]].platform,
+          departure:{number:route.number,destination:run.headsign,key:run.key},
           legs:['Bus '+route.number+' vers '+clock.short(run.headsign)+' · '+(dest-index)+' arrêts']});
         if(results.filter(r=>r.legs[0].startsWith('Bus '+route.number+' ')).length>=3) break;
       }
