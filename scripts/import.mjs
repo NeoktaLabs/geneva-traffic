@@ -67,11 +67,34 @@ function route(number, destination) {
 }
 const servette = route('14','Vailly');
 const jonction = route('02','Plage');
+// Les tracés 05 et 08 sur la route de Ferney manquent les quais F et G
+// du Pommier de plus de 120 m. Réutiliser les branches SITG desservant
+// ces quais, en conservant une provenance distincte pour les pointillés.
+const pommierF=route('22','Rondeau'),pommierG=route('22','Jardin Botanique');
+const pommierAirport=route('59','Terminal');
+function pommierLink(main,a,b) {
+  const jardin='Genève, Jardin des Nations/BIT',pommier='Grand-Saconnex, Le Pommier';
+  const place='Grand-Saconnex, place';
+  if(a.name===jardin && b.name===pommier) return [pommierF,'22'];
+  if(a.name===pommier && b.name===jardin) return [pommierG,'22'];
+  if(a.name===pommier && b.name===place) return [pommierAirport,'59'];
+  if(a.name!==place || b.name!==pommier) return;
+  // Retour vers Genève. Joindre les deux tracés au carrefour partagé.
+  const junctions=new Map(pommierG.map(v=>[v.xy.join(),v]));
+  const shared=main.filter(v=>junctions.has(v.xy.join()) && distance(v.xy,b.xy)<180);
+  shared.sort((u,v)=>distance(u.xy,b.xy)-distance(v.xy,b.xy));
+  if(!shared.length) throw Error('Vérifier le raccord du Pommier vers Genève');
+  const exit=shared[0],entry=junctions.get(exit.xy.join());
+  // Découper le trajet au nœud commun sans modifier les graphes des autres lignes.
+  return [null,'22',[...shortest(main,a.xy,exit.xy),...shortest(pommierG,entry.xy,b.xy).slice(1)]];
+}
 const destinations = {
   1:['Jardin Botanique','Hôpital Trois-Chêne'],
   5:['Terminal','Vallard'],8:['Veyrier, douane','Palexpo'],10:['Rive','Terminal'],
   11:['Eaux-Vives, gare','Jardin Botanique'],22:['Rondeau','Jardin Botanique'],
-  25:['Jardin Botanique','Vallard']
+  25:['Jardin Botanique','Vallard'],
+  12:['Moillesulaz','Bachet, gare'],14:['Gravière','Vailly'],15:['Nations','ZIPLO'],
+  17:['Perrier-Aubrac','Pont-Rouge, gare'],18:['CERN','Palettes']
 };
 for (const [number, ends] of Object.entries(destinations)) {
   const schedule = read('schedule'+number);
@@ -86,10 +109,13 @@ for (const [number, ends] of Object.entries(destinations)) {
     if (!segmentIds.has(key)) {
       const viaServette = number==='10' && ['Vieusseux','Servette','Poterie','Lyon'].some(n=>[name(a),name(b)].includes(n));
       const viaJonction = number==='10' && ['Jonction','Cirque','Théâtre'].includes(name(a));
-      const source = viaServette ? '14' : viaJonction ? '02' : number;
-      const path = shortest(viaServette ? servette : viaJonction ? jonction : main[dir],stops[a].xy,stops[b].xy);
+      const detour=['5','8'].includes(number) ? pommierLink(main[dir],stops[a],stops[b]) : null;
+      const source = detour?.[1] ?? (viaServette ? '14' : viaJonction ? '02' : number);
+      const network=detour?.[0] ?? (viaServette ? servette : viaJonction ? jonction : main[dir]);
+      const path = detour?.[2] ?? shortest(network,stops[a].xy,stops[b].xy);
       const gap = path ? Math.max(...path.slice(1).map((p,i)=>distance(path[i],p))) : Infinity;
       const length = path?.slice(1).reduce((d,p,i)=>d+distance(p,path[i]),0);
+      if(detour && gap>30) throw Error('Raccord du Pommier à contrôler, écart de '+Math.ceil(gap)+' m');
       if (gap>150 || length>distance(stops[a].xy,stops[b].xy)*2.8+150) {
         console.log('Raccord indicatif',number,dir,name(a),name(b),Math.round(gap),Math.round(length));
         segmentIds.set(key,segments.push({source:null,path:[stops[a].xy,stops[b].xy]})-1);
@@ -129,7 +155,8 @@ for (const [number, ends] of Object.entries(destinations)) {
     t.times = t.calls.map(([,a,d,pickup])=>[a,d,pickup ? 1 : 0]);
     delete t.calls;
   }
-  save('line'+number,{number,...schedule,segments,patterns});
+  const tram=['12','14','15','17','18'].includes(number);
+  save('line'+number,{number,...(tram?{mode:'Tram'}:{}),...schedule,segments,patterns});
 
 }
 

@@ -124,7 +124,7 @@ function createJourneys(stations,clock,request=fetch) {
         if(dest<0) continue;
         const end=run.times[dest][0]+run.shift;
         const quai=i=>run.platforms?.[i]||route.stops[run.pattern.ids[i]].platform;
-        const step={from,to,mode:'Bus',number:route.number,destination:run.headsign,key:run.key,
+        const step={from,to,mode:route.mode||'Bus',number:route.number,destination:run.headsign,key:run.key,
           start:clock.time(at),end:clock.time(end),at:Date.now()+(at-minute)*60000,
           platform:quai(index),arrival:quai(dest),segments:trace(route,run.pattern,index,dest),
           stops:run.pattern.ids.slice(index+1,dest).map(id=>route.stops[id].xy)};

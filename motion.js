@@ -1,3 +1,76 @@
+
+// Simulation locale, distincte des heures affichées aux arrêts. Une prévision
+// ultérieure ne donne ni la vitesse ni l'heure d'arrivée de ce trajet.
+function roadMotion(route,run,m,traffic,model,archive,previous) {
+  if(!run.changes || run.cancelled || run.departureUncertain) return null;
+  const now=m*60;
+  let anchor=run.anchor??run.lastPassed;
+  const usable=i=>i>=0 && i<run.pattern.links.length && run.changes[i][1]!=null &&
+    run.times[i][1]*60<=now && now-run.times[i][1]*60<=240;
+  const tentative=!usable(anchor) || !run.changes[anchor][1];
+  if(tentative) {
+    // Le flux peut revenir aux heures théoriques en pleine course. Il faut
+    // une correction passée et deux lectures concordantes. Garder alors
+    // le même repère pendant la simulation, même si l'horaire avance.
+    if(!usable(run.lastPassed) || !run.changes.some((pair,j)=>j<=run.lastPassed &&
+       pair.some((v,k)=>v!=null && v!==0 && run.times[j][k]<=m))) return null;
+    anchor=run.lastPassed;
+    while(anchor>0 && run.times[anchor-1][1]===run.times[anchor][1]) anchor--;
+    if(previous?.tentative && previous.anchor<=anchor && usable(previous.anchor) &&
+       previous.stamp===run.times[previous.anchor][1]*60 && previous.index<previous.anchor+2 &&
+       previous.at<=now && now-previous.at<90) anchor=previous.anchor;
+  }
+  const stamp=run.times[anchor][1]*60;
+  const line=archive?.version===route.version ? archive.stats[route.number] : null;
+  const continuous=previous?.anchor===anchor && previous.stamp===stamp &&
+    previous.at<=now && now-previous.at<90;
+  let i=continuous?previous.index:anchor;
+  let depart=continuous?previous.depart:stamp;
+  for(;i<=anchor+2 && i<run.pattern.links.length;i++) {
+    const link=run.pattern.links[i],segment=route.segments[link];
+    const key=run.direction+'-'+link,slot=travelSlot(run.serviceDate,depart/60);
+    const base=line?.[slot]?.[key]||line?.all?.[key];
+    const learned=model?.slot===slot?segmentHistory(route,run,i,traffic,model.stats[route.number]):null;
+    const recent=run.recent?.[i];
+    const length=segment.lengths.at(-1);
+    // Sans historique, vitesse urbaine indicative, hors arrêt.
+    const normal=base?.[0]??(learned?learned.minutes*60:Math.max(10,length/(segment.tram?7:6)));
+    const roads=segment.source===route.number?traffic:null;
+    const factor=roads?.factor(segment)??1;
+    const fluid=factor===1 ? roads?.fluid?.(segment) : null;
+    const trend=recent>=10 && recent<=600 ? normal+.45*(recent-normal) : normal;
+    const typical=learned?.slow?learned.minutes*60:0;
+    // Le trafic routier, les passages récents et les données de ralentissement
+    // sont des estimations concurrentes d'un même retard.
+    const free=Math.max(10,Math.min(normal,trend));
+    const duration=Math.max(10,Math.round(fluid!=null ?
+      trend*(1+.5*(fluid-1)) : Math.max(trend,typical,free*(1+.8*(factor-1)))));
+    const distance=f=>roads?roads.distance(segment,f,free,duration):length*f;
+    // À la réception d'une nouvelle carte du trafic, le temps déjà roulé
+    // reste acquis. Repartir de la distance atteinte avec le nouveau profil.
+    if(continuous && previous.index===i && previous.distance>0 &&
+       (previous.roads!==roads || previous.duration!==duration || previous.free!==free)) {
+      let lo=0,hi=1;
+      for(let k=0;k<16;k++) {
+        const f=(lo+hi)/2;
+        if(distance(f)<previous.distance) lo=f;
+        else hi=f;
+      }
+      depart=previous.at-hi*duration;
+    }
+    const eta=depart+duration;
+    if(now<eta) {
+      const d=distance(Math.max(0,(now-depart)/duration));
+      const profile={base,recent,normal,duration,traffic:factor>1,fluid:fluid!=null,reserved:segment.reserved||0};
+      return {next:i+1,depart:depart/60,arrive:eta/60,profile,d,anchor,tentative,
+        state:{anchor,tentative,stamp,index:i,depart,distance:d,at:now,duration,free,roads}};
+    }
+    if(i+1===run.times.length-1) return {ended:true};
+    depart=eta+(base?.[2]??15);
+  }
+  return null;
+}
+
 // Les horaires publics restent intacts. Seuls les instants de passage utilisés
 // pour déplacer le pictogramme sont affinés, à la seconde du jour de service.
 function motionProfile(route,run,traffic,model,archive) {

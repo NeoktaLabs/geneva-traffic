@@ -97,7 +97,7 @@ export class TravelTimes extends DurableObject {
     const traffic=this.traffic.current();
     if(traffic && traffic.timestamp>(roads.at(-1)?.at||0)) {
       roads.push(snapshot(this.lines,traffic));
-      await storage.put('road',{roads:traffic.roads,timestamp:traffic.timestamp});
+      await storage.put('road',{roads:traffic.roads,flow:traffic.flow,timestamp:traffic.timestamp});
     }
     meta.roads=roads;
     meta.version=this.version;

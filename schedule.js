@@ -43,31 +43,48 @@ function createSchedule(route) {
     }
     return runs.sort((a,b)=>a.begin-b.begin);
   }
-  for (const segment of segments) {
+  const lanes=typeof genevaLanes!=='undefined' && genevaLanes.version===route.version ?
+    genevaLanes.lines[route.number] : null;
+  for (const [id,segment] of segments.entries()) {
     let total = 0;
     segment.lengths = segment.path.map(([x,y],i,path)=>{
       if (i) total += Math.hypot(x-path[i-1][0], y-path[i-1][1]);
       return total;
     });
+    segment.tram=route.mode==='Tram';
+    const info=lanes?.[id];
+    if(info && info[0]===segment.path.length) {
+      const exposure=new Uint8Array(info[0]).fill(100);
+      let reserved=0;
+      for(const [a,b,percent] of info[1]) {
+        exposure.fill(percent,a,b+1);
+        reserved+=segment.lengths[b]-segment.lengths[a-1];
+      }
+      segment.flow=info[2];
+      segment.exposure=exposure;
+      segment.reserved=reserved/total;
+    }
   }
-  function locate(run,minute,traffic=null,model=null,archive=null) {
-    const margin=run.changes && archive?.stats?.[route.number] ? .5 : 0;
+  function locate(run,minute,traffic=null,model=null,archive=null,previous=null) {
+    const margin=run.changes && archive ? 4 : 0;
     if (run.cancelled || run.departureUncertain || minute<run.begin || minute>=run.finish+margin) return null;
     const m = minute-run.shift;
-    const motion=archive && motionProfile(route,run,traffic,model,archive);
+    const live=archive && roadMotion(route,run,m,traffic,model,archive,previous);
+    if(live?.ended) return null;
+    const motion=!live && archive && motionProfile(route,run,traffic,model,archive);
     const timeline=motion?.times||run.times;
-    const next = timeline.findIndex(([arrival])=>arrival>m);
+    const next = live?.next??timeline.findIndex(([arrival])=>arrival>m);
     if(next<=0) return null;
-    const depart = timeline[next-1][1], arrive = timeline[next][0];
-    const profile=motion?.profiles[next-1];
+    const depart=live?.depart??timeline[next-1][1],arrive=live?.arrive??timeline[next][0];
+    const profile=live?.profile??motion?.profiles[next-1];
     const segment=segments[run.pattern.links[next-1]];
     const {path,lengths}=segment;
     const progress=Math.max(0,(m-depart)/(arrive-depart));
     const linear=progress*lengths.at(-1);
     const typical=model && travelSlot(run.serviceDate,depart)===model.slot ?
       segmentHistory(route,run,next-1,traffic,model.stats[route.number]) : null;
-    let d=linear;
-    if(traffic && segment.source===route.number && run.changes?.[next][0]!=null &&
+    let d=live?.d??linear;
+    if(!live && traffic && segment.source===route.number && run.changes?.[next][0]!=null &&
        run.changes[next-1][1]!=null) {
       const planned=trips[run.id].times;
       const normal=planned[next][0]-planned[next-1][1];
@@ -76,9 +93,9 @@ function createSchedule(route) {
       d=traffic.distance(segment,progress,baseline,arrive-depart);
     }
     const durationChange=arrive-depart-(run.times[next][0]-run.times[next-1][1]);
-    const trafficAdjusted=(!!profile?.traffic && Math.abs(durationChange)>1/60) || Math.abs(d-linear)>1;
+    const trafficAdjusted=live?profile.traffic:(!!profile?.traffic && Math.abs(durationChange)>1/60) || Math.abs(d-linear)>1;
     // Accélération et décélération brèves aux arrêts avec attente.
-    if(profile && d>0 && d<lengths.at(-1)) {
+    if(!live && profile && d>0 && d<lengths.at(-1)) {
       const p=d/lengths.at(-1);
       const ramp=Math.min(.15,4/((arrive-depart)*60));
       const a=next===1 || timeline[next-1][0]<depart ? ramp : 0;
@@ -95,7 +112,7 @@ function createSchedule(route) {
     while (from>0 && lengths[from]>d-24) from--;
     while (to<path.length-1 && lengths[to]<d+24) to++;
     const bearing=Math.atan2(path[to][1]-path[from][1],path[to][0]-path[from][0]);
-    return {run,next,xy,bearing,typical,profile,waiting:m<depart,trafficAdjusted};
+    return {run,next,xy,bearing,typical,profile,live,waiting:m<depart,trafficAdjusted};
   }
   function departures(runs,name,minute) {
     const result = [];

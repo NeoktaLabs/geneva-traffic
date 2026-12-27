@@ -192,7 +192,7 @@ function createMap(root, selectStop, short, selectQuay) {
       ctx.setLineDash(approx?[5/scale,6/scale]:[]);
       ctx.lineWidth=(scale>.16?4:3)/scale;
       ctx.strokeStyle=color;
-      ctx.globalAlpha=.72;
+      ctx.globalAlpha=highlighted && highlighted.route.color!==color ? .3 : .72;
       ctx.stroke();
     }
     if(!preview && highlighted) {
@@ -250,29 +250,33 @@ function createMap(root, selectStop, short, selectQuay) {
     }
   }
   function placeVehicles() {
-    // Écarter légèrement les bus qui se croisent pour garder chaque bouton accessible.
-    const anchors=vehicles.map(v=>screen(v.xy));
-    const positions=anchors.map(p=>p.slice());
-    for (let pass=0;pass<4;pass++) for (let i=0;i<positions.length;i++) {
-      for (let j=0;j<i;j++) {
-        const a=positions[i], b=positions[j];
-        if (Math.abs(a[1]-b[1])>=37 || Math.abs(a[0]-b[0])>=31) continue;
-        const move=(31-Math.abs(a[0]-b[0]))/2*(a[0]<b[0]?-1:1);
-        if(vehicles[i]===highlighted) b[0]-=move*2;
-        else if(vehicles[j]===highlighted) a[0]+=move*2;
-        else {a[0]+=move;b[0]-=move}
-      }
+    // Réserver d'abord la position du véhicule choisi. Garder chaque repère
+    // sur la ligne et ne décaler le pictogramme que s'il y a superposition.
+    const placed=[];
+    const compact=scale<.13;
+    const w=compact?26:31,h=compact?32:37;
+    const offsets=[[0,0],[w,0],[-w,0],[0,h],[0,-h],[w,h],[-w,h],[w,-h],[-w,-h],[2*w,0],[-2*w,0]];
+    const ordered=highlighted?[highlighted,...vehicles.filter(v=>v!==highlighted)]:vehicles;
+    for(const v of ordered) {
+      const {button}=v,[u,t]=screen(v.xy);
+      button.hidden=u<0 || t<0 || u>width || t>height;
+      if(button.hidden) continue;
+      const free=offsets.find(([dx,dy])=>{
+        const x=u+dx,y=t+dy;
+        return x>=16 && x<=width-16 && y>=14 && y<=height-26 &&
+          !placed.some(([px,py])=>Math.abs(x-px)<w-.01 && Math.abs(y-py)<h-.01);
+      });
+      const [dx,dy]=v===highlighted?[0,0]:free||[0,0];
+      placed.push([u+dx,t+dy]);
+      button.classList.toggle('compact',compact && v!==highlighted);
+      button.classList.toggle('offset',!!(dx||dy));
+      button.style.setProperty('--anchor-x',-dx+'px');
+      button.style.setProperty('--anchor-y',-dy+'px');
+      button.style.setProperty('--leader',Math.hypot(dx,dy)+'px');
+      button.style.setProperty('--angle',Math.atan2(-dy,-dx)+'rad');
+      button.style.left=u+dx+'px';
+      button.style.top=t+dy+'px';
     }
-    vehicles.forEach(({button},i)=>{
-      const [x,y]=positions[i];
-      // Le point reste sur le tracé même quand deux pictogrammes sont écartés.
-      const offset=anchors[i][0]-x;
-      button.classList.toggle('offset',Math.abs(offset)>11);
-      button.style.setProperty('--anchor-x',offset+'px');
-      button.style.left=x+'px';
-      button.style.top=y+'px';
-      button.hidden=x<0 || y<0 || x>width || y>height;
-    });
   }
   function drawLabels(color) {
     const header=document.querySelector('header').getBoundingClientRect();
@@ -364,9 +368,14 @@ function createMap(root, selectStop, short, selectQuay) {
       s.button.style.setProperty('--color',colors.get(s.name)||'var(--muted)');
       s.button.classList.toggle('extra',!s.main);
     }
-    const pts=links.flatMap(l=>l.path);
-    const xs=pts.map(p=>p[0]), ys=pts.map(p=>p[1]);
-    bounds=[Math.min(...xs),Math.max(...xs),Math.min(...ys),Math.max(...ys)];
+    // Le réseau complet dépasse la limite d'arguments de certains navigateurs.
+    bounds=[Infinity,-Infinity,Infinity,-Infinity];
+    for(const {path} of links) for(const [x,y] of path) {
+      bounds[0]=Math.min(bounds[0],x);
+      bounds[1]=Math.max(bounds[1],x);
+      bounds[2]=Math.min(bounds[2],y);
+      bounds[3]=Math.max(bounds[3],y);
+    }
     fit(routes.length>1);
   }
   function fit(overview=false) {

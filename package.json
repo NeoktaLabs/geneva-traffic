@@ -7,7 +7,7 @@
     "postarchive": "npm run build",
     "prearchive": "npm run build",
     "archive": "node scripts/archive.mjs",
-    "data": "python3 scripts/extract.py && node scripts/import.mjs && node scripts/foot.mjs",
+    "data": "python3 scripts/extract.py && node scripts/import.mjs && node scripts/lanes.mjs && node scripts/foot.mjs",
     "pretest": "npm run build",
     "test:load": "npm run build && node scripts/load-test.mjs",
     "test": "node --test tests/*.test.mjs",

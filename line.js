@@ -1,7 +1,7 @@
 (() => {
   const $=id=>document.getElementById(id);
-  const routes=[line1,line5,line8,line10,line11,line22,line25];
-  const colors=['#436ac7','#98620b','#187c9d','#048373','#c6562a','#8654bc','#bd3a73'];
+  const routes=[line1,line5,line8,line10,line11,line12,line14,line15,line17,line18,line22,line25];
+  const colors=['#436ac7','#98620b','#187c9d','#048373','#c6562a','#b73e45','#35659d','#477b36','#96612e','#7249a6','#8654bc','#bd3a73'];
   const pool=createTripPool();
   const traffic=createTraffic();
   const stream=/^https?:$/.test(location.protocol)?createLiveStream(line22.version):null;
@@ -155,38 +155,59 @@
   }
   function showBus(bus) {
     const {route,run,next,waiting}=bus;
-    heading('Bus '+route.number,'Vers '+short(run.headsign),route.number);
+    heading((route.mode||'Bus')+' '+route.number,'Vers '+short(run.headsign),route.number);
     const names=i=>short(route.stops[run.pattern.ids[i]].name);
     const range=el('div',null,'segment');
     range.style.setProperty('--color',route.color);
     range.append(el('small',waiting?'Arrêt estimé':'Tronçon estimé'),
       el('strong',waiting?names(next-1):names(next-1)+' → '+names(next)));
-    if(run.lastPassed>=0 && run.lastPassed<next) {
+    if(bus.live) {
+      const {anchor,arrive,depart,d}=bus.live;
+      const length=route.segments[run.pattern.links[next-1]].lengths.at(-1);
+      const progress=el('div',null,'leg-progress');
+      progress.style.setProperty('--progress',Math.min(100,d/length*100)+'%');
+      const left=Math.ceil(((waiting?depart:arrive)+run.shift-minute)*60);
+      const eta=left<15?(waiting?'imminent':'imminente'):left<60?'dans moins de 1 min':'dans ≈ '+Math.round(left/60)+' min';
+      const start=run.times[anchor][1];
+      const seconds=Math.round(start*60)%60;
+      const stamp=time(start+run.shift)+(seconds?':'+String(seconds).padStart(2,'0'):'');
+      range.append(progress,el('b',(waiting?'Départ ':'Arrivée ')+eta),
+        el('small',(bus.live.tentative?'Départ estimé · ':'Départ probable · ')+names(anchor)+' à '+stamp));
+      const tags=[];
+      if(bus.trafficAdjusted) tags.push('Trafic ralenti');
+      else if(bus.profile.fluid) tags.push('Trafic fluide');
+      if(bus.profile.reserved>=.1) tags.push((route.mode==='Tram'?'Site propre':'Voie bus')+' sur ≈ '+Math.round(bus.profile.reserved*100)+' %');
+      if(bus.profile.recent) tags.push('5 courses récentes');
+      if(!tags.length) tags.push('Durée estimée du tronçon · '+bus.profile.duration+' s');
+      range.append(el('small',tags.join(' · ')));
+    } else if(run.lastPassed>=0 && run.lastPassed<next) {
       const i=run.lastPassed;
       range.append(el('small','Passage probable · '+names(i)+' à '+time(run.shift+run.times[i][1])));
     }
-    if(bus.profile?.base) {
+    if(!bus.live && bus.profile?.base) {
       const [seconds,count]=bus.profile.base;
       range.append(el('small','Durée médiane · '+seconds+' s sur '+count+' passages'));
     }
-    if(bus.profile?.recent) range.append(el('small','Cinq courses récentes prises en compte'));
-    if(bus.typical && !bus.profile?.recent) {
+    if(!bus.live && bus.profile?.recent) range.append(el('small','Cinq courses récentes prises en compte'));
+    if(!bus.live && bus.typical && !bus.profile?.recent) {
       const {minutes,count,slow}=bus.typical;
       const seconds=Math.round(minutes*60);
       const duration=seconds<60?seconds+' s':Math.floor(seconds/60)+' min'+(seconds%60?' '+seconds%60+' s':'');
       range.append(el('small',(slow?'Avec ralentissement':'Durée habituelle')+' · '+duration+' sur '+count+' prévisions'));
     }
-    if(bus.trafficAdjusted) range.append(el('small','Estimation ajustée au trafic routier'));
+    if(!bus.live && bus.trafficAdjusted) range.append(el('small','Estimation ajustée au trafic routier'));
     $('selection').append(range);
     $('rows').replaceChildren();
+    if(bus.live) $('rows').append(el('div','Prévisions du réseau','sub'));
     for(let i=waiting?next-1:next;i<Math.min(next+4,run.times.length);i++) {
       const stop=route.stops[run.pattern.ids[i]],field=i<next?1:0;
       row((field?'Départ · ':'')+short(stop.name),time(run.times[i][field]+run.shift),
         run.changes?.[i][field],run.platforms?.[i]||stop.platform,null,
-        {stop:stations.get(stop.name),number:route.number,destination:run.headsign,key:run.key});
+        {stop:stations.get(stop.name),mode:route.mode||'Bus',number:route.number,destination:run.headsign,key:run.key});
     }
     const adjusted=run.changes?.[next-1][1] || run.changes?.[next][0];
-    $('note').textContent=run.interpolated?'Heures manquantes estimées à partir des durées habituelles.':adjusted?'Prévisions reçues à '+clock.now(run.received).slice(11)+' · Position approximative.':
+    $('note').textContent=bus.live?(bus.live.tentative?
+      'Départ estimé d’après l’horaire, sans correction récente.':'Position simulée depuis le dernier départ probable. Les prévisions du réseau peuvent différer.'):run.interpolated?'Heures manquantes estimées à partir des durées habituelles.':adjusted?'Prévisions reçues à '+clock.now(run.received).slice(11)+' · Position approximative.':
       bus.profile?.base?'Position estimée avec les durées observées.':'Position estimée selon l’horaire théorique sur ce tronçon.';
   }
   async function refreshBoard(stop) {
@@ -213,7 +234,7 @@
     const current=Date.now();
     const local=routes.flatMap(r=>r.schedule.departures(r.runs,stop.name,minute)
       .filter(d=>!d.run.cancelled).slice(0,6).map(d=>({
-        number:r.number,key:d.run.key,destination:d.run.headsign,platform:d.run.platforms?.[d.index]||d.stop.platform,
+        mode:r.mode||'Bus',number:r.number,key:d.run.key,destination:d.run.headsign,platform:d.run.platforms?.[d.index]||d.stop.platform,
         at:current+(d.at-minute)*60000,delay:d.run.changes?.[d.index][1]
       }))).sort((a,b)=>a.at-b.at);
     const fresh=online() && board && current-boardAt<90000;
@@ -274,6 +295,11 @@
   function marker(bus) {
     const b=el('button',null,'marker');
     b.innerHTML='<span class="vehicle-glyph bus" aria-hidden="true"><span class="vehicle-body"></span><span class="vehicle-feet"></span></span><span class="vehicle-number"></span><span class="bearing" aria-hidden="true"></span>';
+    if(bus.route.mode==='Tram') {
+      const glyph=b.querySelector('.vehicle-glyph');
+      glyph.classList.replace('bus','tram');
+      glyph.append(el('span',null,'vehicle-roof'));
+    }
     b.querySelector('.vehicle-number').textContent=bus.route.number;
     b.style.setProperty('--vehicle-color',bus.route.color);
     b.dataset.direction=bus.run.direction;
@@ -320,6 +346,7 @@
     // Alterner la priorité entre lignes quand la limite de requêtes est atteinte.
     const first=turn++%shown.length;
     const ordered=[...shown.slice(first),...shown.slice(0,first)];
+    const previous=new Map(active.filter(v=>v.live).map(v=>[v.run.key,v.live.state]));
     active=[];
     let pending=false;
     for(const r of ordered) {
@@ -330,7 +357,7 @@
       pending ||= state.loading;
       if(document.hidden || (fallback && live.connecting)) continue;
       for(const run of r.runs) {
-        const pos=r.schedule.locate(run,minute,roads,model,archive);
+        const pos=r.schedule.locate(run,minute,roads,model,archive,previous.get(run.key));
         if(pos) active.push({...pos,route:r});
       }
     }
@@ -347,7 +374,7 @@
     $('info').classList.toggle('connected',online() && covered>0);
     $('feedLabel').textContent=!navigator.onLine?'Hors ligne':covered?'Prévisions':pending?'Connexion…':online()?'Infos limitées':'Horaires';
     $('coverage').textContent=enabled && requireEstimate ?
-      covered+' bus affichés avec des prévisions récentes.':'Affichage selon les horaires théoriques.';
+      covered+' véhicules avec des prévisions récentes, dont '+active.filter(v=>v.live && !v.live.tentative).length+' suivis depuis un départ probable.':'Affichage selon les horaires théoriques.';
     if(uncertain) $('coverage').textContent+=' '+uncertain+(uncertain===1?' course en attente de données.':' courses en attente de données.');
     if(live && enabled) {
       const last=live.lastData?' Dernière prévision à '+clock.now(new Date(live.lastData)).slice(11)+'.':'';
@@ -356,7 +383,9 @@
         $('coverage').textContent=live.connecting?'Chargement des prévisions…':'Horaires théoriques. Prévisions indisponibles.'+last;
       } else $('coverage').textContent+=last;
     }
-    $('count').textContent=active.length+' bus';
+    const trams=active.filter(v=>v.route.mode==='Tram').length;
+    $('count').textContent=[trams<active.length||!trams?(active.length-trams)+' bus':'',
+      trams?trams+' tram'+(trams>1?'s':''):''].filter(Boolean).join(' · ');
     $('positionLabel').textContent=fallback && live.connecting?' · Connexion…':
       fallback || !enabled?' · Horaires théoriques':' · Positions estimées';
     if(date<clock.start || date>clock.end) $('count').textContent='Horaires à renouveler';
@@ -368,7 +397,9 @@
       b.setAttribute('aria-pressed',String(choice?.key===run.key));
       b.style.setProperty('--heading',bearing+'rad');
       b.style.setProperty('--radius',(18+12*Math.max(0,Math.sin(bearing))**5)+'px');
-      b.title='Bus '+route.number+' vers '+short(run.headsign)+' · '+short(route.stops[run.pattern.ids[next]].name)+' à '+time(run.times[next][0]+run.shift)+' · '+delta(run.changes?.[next][0]);
+      const arrival=bus.live?' vers '+time(bus.live.arrive+run.shift)+' · Arrivée simulée':
+        ' à '+time(run.times[next][0]+run.shift)+' · '+delta(run.changes?.[next][0]);
+      b.title=(route.mode||'Bus')+' '+route.number+' vers '+short(run.headsign)+' · '+short(route.stops[run.pattern.ids[next]].name)+arrival;
       b.setAttribute('aria-label',b.title);
       bus.button=b;
     }

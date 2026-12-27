@@ -7,16 +7,18 @@ import WebSocket from 'ws';
 
 test('Worker local · déclenchement, stockage SQLite, cache et API en lecture seule',async t=>{
   const calls=[];
+  // Isoler la course enregistrée de la rotation quotidienne des autres lignes.
+  const catalog=JSON.parse(readFileSync('.cache/catalog.txt')).filter(r=>r.number==='22');
   const mf=localWorker(request=>{
     const url=new URL(request.url);
     calls.push(url);
     if(url.hostname==='transport.opendata.ch')
       return Response.json(JSON.parse(readFileSync('tests/fixtures/trip-22-230.json')));
     return new Response(null,{status:503});
-  });
+  },catalog);
   t.after(()=>mf.dispose());
   const worker=await mf.getWorker('local');
-  const scheduledTime=Date.parse('2026-12-24T11:31Z');
+  const scheduledTime=Date.parse('2026-12-24T11:34Z');
   for(let i=0;i<2;i++) {
     const result=await worker.scheduled({scheduledTime,cron:'* * * * *'});
     assert.equal(result.outcome,'ok');

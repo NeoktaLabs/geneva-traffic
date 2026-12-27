@@ -45,15 +45,17 @@ function pack(line,run,update,old,at,checked,board) {
   for(let i=0;i<platforms.length;i++) {
     if(platforms[i] && platforms[i]!==line.route.stops[run.pattern.ids[i]].platform) quays[i]=platforms[i];
   }
-  let passed=-1;
+  let passed=-1,anchor=-1;
   if(old?.changes && at-old.at<ttl && checked>old.checked) {
     for(let i=0;i<times.length-1 && times[i][1]<=checked;i++) {
       const prev=old.changes[i];
-      if(changes[i][1]!=null && (Array.isArray(prev)?prev[1]:prev)===changes[i][1]) passed=i;
+      if(changes[i][1]==null || (Array.isArray(prev)?prev[1]:prev)!==changes[i][1]) continue;
+      passed=i;
+      if(changes[i][1]!==0 && (anchor<0 || times[i][1]>times[anchor][1])) anchor=i;
     }
   }
   const origin=board && line.originAt(run,board.rows);
-  return {at,checked,passed,origin:origin??old?.origin,boardChecked:!!board||old?.boardChecked,
+  return {at,checked,passed,anchor,origin:origin??old?.origin,boardChecked:!!board||old?.boardChecked,
     end:times.at(-1)[0],changes:changes.map(([a,b])=>a===b?a:[a,b]),
     quays:Object.keys(quays).length?quays:undefined};
 }

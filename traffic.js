@@ -5,15 +5,20 @@ const trafficTTL=5*60000;
 function readTraffic(data,now) {
   if(data.error || data.exceededTransferLimit || data.spatialReference?.wkid!==2056 ||
      !Array.isArray(data.features)) throw Error('Trafic indisponible');
-  const roads=[];
+  const roads=[],flow={};
+  const latest=Math.max(0,...data.features.map(f=>f.attributes?.dateheure).filter(t=>Number.isFinite(t) && t<=now+30000));
   let timestamp=0;
   for(const {attributes:a,geometry} of data.features) {
     if(!Number.isFinite(a?.dateheure) || a.dateheure>now+30000 || now-a.dateheure>=trafficTTL ||
        !(a.indiceconfiance>0) || ![1,2,3].includes(a.etat)) continue;
     timestamp=Math.max(timestamp,a.dateheure);
-    if(a.etat===1) continue;
     const match=/^(\d+) min (\d+) s$/.exec(a.tempsparcoursfluide);
     const normal=match && Number(match[1])*60+Number(match[2]);
+    if(a.etat===1) {
+      if(a.dateheure===latest && Number.isInteger(a.idsegment) && normal && a.tempsparcours>0 && a.indiceconfiance>=50)
+        flow[a.idsegment]=Math.min(130,Math.max(70,Math.round(a.tempsparcours/normal*100)));
+      continue;
+    }
     const ratio=normal && a.tempsparcours>normal && a.indiceconfiance>=50 ?
       Math.min(3,a.tempsparcours/normal) : 1;
     for(const path of geometry?.paths||[]) {
@@ -23,11 +28,10 @@ function readTraffic(data,now) {
     }
   }
   if(!timestamp) throw Error('Mesures absentes ou périmées');
-  return {timestamp,roads};
+  return {timestamp,roads,flow};
 }
 
-// Pondérer uniquement la durée supplémentaire prévue entre deux quais. Les
-// instants de départ et d'arrivée restent ceux de la prévision de la course.
+// Retenir au plus un ralentissement concordant par arête du tracé.
 function roadProfile(segment,roads) {
   const {path,lengths}=segment;
   const xs=path.map(p=>p[0]),ys=path.map(p=>p[1]);
@@ -56,13 +60,15 @@ function roadProfile(segment,roads) {
   let overlap=0;
   for(let i=1;i<path.length;i++) {
     const d=lengths[i]-lengths[i-1];
-    if(factors[i]) overlap+=d;
-    weights.push(weights[i-1]+d*factors[i]);
+    const exposure=(segment.exposure?.[i]??100)/100;
+    if(factors[i] && exposure>0) overlap+=d;
+    // Les trams sont moins sensibles aux files de voitures, même sur voie mixte.
+    weights.push(weights[i-1]+d*factors[i]*exposure*(segment.tram ? .35 : 1));
   }
   return overlap>=35 ? weights : null;
 }
 
-function trafficSnapshot({roads,timestamp}) {
+function trafficSnapshot({roads,timestamp,flow={}}) {
   const profiles=new WeakMap();
   function slow(segment) {
     if(!profiles.has(segment)) profiles.set(segment,roadProfile(segment,roads));
@@ -88,12 +94,21 @@ function trafficSnapshot({roads,timestamp}) {
   function factor(segment) {
     return slow(segment)?1+profiles.get(segment).at(-1)/segment.lengths.at(-1):1;
   }
-  return {roads,timestamp,distance,slow,factor};
+  function fluid(segment) {
+    let adjustment=0,matched=false;
+    for(const [id,share] of segment.flow||[]) {
+      if(!Number.isFinite(flow[id])) continue;
+      adjustment+=(flow[id]-100)*share/10000;
+      matched=true;
+    }
+    return matched?1+adjustment*(segment.tram ? .35 : 1):null;
+  }
+  return {roads,timestamp,flow,distance,slow,factor,fluid};
 }
 
 function createTraffic(request=fetch,clock=Date.now) {
   let snapshot=null,next=0,pending=false,version=0;
-  const params=new URLSearchParams({where:'etat IN (1,2,3)',outFields:'etat,dateheure,indiceconfiance,tempsparcours,tempsparcoursfluide',
+  const params=new URLSearchParams({where:'etat IN (1,2,3)',outFields:'idsegment,etat,dateheure,indiceconfiance,tempsparcours,tempsparcoursfluide',
     outSR:2056,geometryPrecision:0,f:'json'});
   async function refresh() {
     const now=clock(),token=version;
@@ -117,7 +132,7 @@ function createTraffic(request=fetch,clock=Date.now) {
     const now=clock();
     if(snapshot && (now-snapshot.timestamp>=trafficTTL || snapshot.timestamp>now+30000)) snapshot=null;
     if(snapshot && snapshot.roads.some(r=>now-r.time>=trafficTTL)) {
-      snapshot=trafficSnapshot({timestamp:snapshot.timestamp,roads:snapshot.roads.filter(r=>now-r.time<trafficTTL)});
+      snapshot=trafficSnapshot({timestamp:snapshot.timestamp,flow:snapshot.flow,roads:snapshot.roads.filter(r=>now-r.time<trafficTTL)});
     }
     return snapshot;
   }

@@ -76,6 +76,7 @@ test('22 · prévisions mutualisées, départ repoussé, retard inchangé, perte
   await collect([line],stations,new Set(['8592843']),state,start+30000,request);
   assert.equal(read(30).departureUncertain,undefined);
   assert.equal(read(30).lastPassed,0);
+  assert.equal(read(30).anchor,0);
   assert.equal(read(30).times[0][1],694);
   await collect([line],stations,new Set(),state,start+60000,async()=>{throw Error('Panne')});
   assert.equal(read(60).received,start+30000);

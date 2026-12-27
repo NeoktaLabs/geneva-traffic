@@ -15,7 +15,7 @@ function replay(id) {
   const run=schedule.day(trip.date,null).find(r=>r.id===trip.id);
   return {...run,...decode(run,data)};
 }
-test('Archives · sept lignes, deux directions, horaires publics immuables et trajectoires chronologiques',()=>{
+test('Archives · douze lignes, deux directions, horaires publics immuables et trajectoires chronologiques',()=>{
   for(const line of lines) {
     const {route,schedule}=line;
     assert.equal(archive.version,route.version);

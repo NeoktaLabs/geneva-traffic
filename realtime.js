@@ -98,6 +98,7 @@ function createRealtime(route,schedule,sharedPool) {
     });
     const platforms=run.pattern.ids.map((id,i)=>packet.quays?.[i]||route.stops[id].platform);
     const current=apply(run,{update:{times,changes,platforms,recent:packet.recent},received:packet.at,lastPassed:packet.passed});
+    current.anchor=packet.anchor;
     const checked=Math.min(minute-run.shift,packet.checked);
     const revised=changes.some((pair,i)=>pair.some((v,j)=>v!=null && v!==0 && times[i][j]<=checked));
     const due=Math.max(run.times[0][1],packet.origin??-Infinity,times[0][1]);
@@ -112,7 +113,7 @@ function createRealtime(route,schedule,sharedPool) {
     const update=entry?.update;
     if (!update) return run;
     if (update.cancelled) return {...run,cancelled:true,received:entry.received};
-    return {...run,...update,received:entry.received,lastPassed:entry.lastPassed,
+    return {...run,...update,received:entry.received,lastPassed:entry.lastPassed,anchor:entry.anchor,
       begin:run.shift+update.times[0][1],finish:run.shift+update.times.at(-1)[0]};
   }
 
@@ -170,12 +171,16 @@ function createRealtime(route,schedule,sharedPool) {
         // et retirer ce repère dès qu'une heure est repoussée dans le futur.
         const previous=entry.update;
         entry.lastPassed=-1;
+        entry.anchor=-1;
         if(previous?.times && update?.times && clock()-entry.received<expiration &&
            requestedMinute>entry.requestedMinute) {
           for(let i=0;i<update.times.length-1;i++) {
             if(update.times[i][1]>requestedMinute) break;
             if(update.changes[i][1]!=null && previous.changes[i][1]!=null &&
-               previous.times[i][1]===update.times[i][1]) entry.lastPassed=i;
+               previous.times[i][1]===update.times[i][1]) {
+              entry.lastPassed=i;
+              if(update.changes[i][1]!==0 && (entry.anchor<0 || update.times[i][1]>update.times[entry.anchor][1])) entry.anchor=i;
+            }
           }
         }
         entry.update=update;

@@ -61,7 +61,7 @@ function createLiveStream(version) {
     }
     if(traffic && now-traffic.timestamp>=300000) traffic=null;
     else if(traffic?.roads.some(r=>now-r.time>=300000))
-      traffic=trafficSnapshot({timestamp:traffic.timestamp,roads:traffic.roads.filter(r=>now-r.time<300000)});
+      traffic=trafficSnapshot({timestamp:traffic.timestamp,flow:traffic.flow,roads:traffic.roads.filter(r=>now-r.time<300000)});
     if(model && (model.version!==version || now-model.at>=1200000)) model=null;
     return {trips,board:boards.get(id),traffic,model,lastData,
       available:lastData>0 && now-lastData<90000 && now>=lastData-30000,

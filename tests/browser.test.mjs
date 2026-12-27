@@ -27,11 +27,13 @@ for (const width of [1250,390,320]) {
     assert.ok(await fits());
     assert.equal(await text('#feedLabel'),'Hors ligne');
     assert.equal(await count('.station'),870);
-    assert.equal(await count('#lines button'),8);
-    for (const n of ['1','5','8','10','11','22','25']) {
+    assert.equal(await count('#lines button'),13);
+    for (const n of ['1','5','8','10','11','12','14','15','17','18','22','25']) {
       await page.click('#lines [data-line="'+n+'"]');
       const buses=page.locator('.marker');
       assert.ok(await buses.count()>0);
+      const mode=['12','14','15','17','18'].includes(n)?'tram':'bus';
+      assert.equal(await count('.marker .vehicle-glyph.'+mode),await buses.count());
       assert.ok(await buses.evaluateAll((bs,line)=>bs.every(b=>{
         const arrow=getComputedStyle(b.querySelector('.bearing'));
         return b.dataset.line===line && getComputedStyle(b).borderWidth==='0px' &&
@@ -54,7 +56,8 @@ for (const width of [1250,390,320]) {
     await page.fill('#to','cornavin');
     await page.press('#to','Enter');
     await page.click('#journey .action');
-    assert.match(await text('#results'),/Bus 10/);
+    assert.match(await text('#results'),/Tram 18/);
+    assert.match(await text('#results'),/Tram 14/);
     await page.click('#swap');
     assert.equal(await page.inputValue('#from'),'Genève, gare Cornavin');
     assert.equal(await text('#results'),'');
@@ -302,13 +305,16 @@ test('Carte en ligne · durée habituelle du 22 et arrêt de la consultation en 
   page.setDefaultTimeout(5000);
   const now=Date.parse('2026-12-24T10:34:20Z');
   const external=[],tiles=[];
-  let requests=0;
+  let requests=0,confirm;
   await page.clock.setFixedTime(new Date(now));
   await page.routeWebSocket('wss://carte.test/api/live',ws=>{
     requests++;
     const model={at:now,version:'20261219',slot:2,stats:{22:{'0-19':{all:[86,9]}}}};
     const packet={at:now,checked:694.33,passed:-1,boardChecked:true,changes:[2,1,...Array(30).fill(1)]};
     ws.send(JSON.stringify({at:now,version:model.version,model,trips:{'.ojp-92-22-I.1.TA.230.j27/2026-12-24':packet}}));
+    confirm=()=>ws.send(JSON.stringify({at:now,version:model.version,trips:{
+      '.ojp-92-22-I.1.TA.230.j27/2026-12-24':{...packet,anchor:0,passed:0}
+    }}));
     ws.onMessage(id=>{
       if(id==='8592843') ws.send(JSON.stringify({id,board:{at:now,rows:[{
         number:'22',destination:'Carouge GE, Rondeau',platform:'U',at:now+120000,delay:2
@@ -331,6 +337,11 @@ test('Carte en ligne · durée habituelle du 22 et arrêt de la consultation en 
   assert.match(await page.innerText('#selection'),/1 min 26 s sur 9 prévisions/);
   assert.match(await page.innerText('#selection'),/Durée médiane · \d+ s sur \d+ passages/);
   assert.equal(await page.innerText('.marker .vehicle-number'),'22');
+  await confirm();
+  await page.waitForSelector('#selection .leg-progress');
+  assert.match(await page.innerText('#selection'),/Départ probable · Jardin Botanique à 11:34/);
+  assert.match(await page.innerText('#selection'),/Voie bus/);
+  assert.match(await page.innerText('#rows'),/Prévisions du réseau/);
   assert.ok(tiles.length>0 && tiles.length<58);
   assert.equal(new Set(tiles).size,tiles.length);
   await page.fill('#search','Jardin Botanique');

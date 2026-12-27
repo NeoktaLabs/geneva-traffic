@@ -25,7 +25,7 @@ export function localWorker(service,catalog,pages=false) {
   return new Miniflare(convertV4MiniflareOptions({cf:false,host:'127.0.0.1',logRequests:false,workers}));
 }
 
-// 115 courses simultanées, sur les sept lignes, avec les vrais itinéraires.
+// 115 courses simultanées, sur les douze lignes, avec les vrais itinéraires.
 export function simulation() {
   const catalog=JSON.parse(readFileSync('.cache/catalog.txt'));
   const now=new Date(),local=createSchedule(catalog[0]).now(now);
@@ -40,7 +40,7 @@ export function simulation() {
     route.calendars={test:'100'};
     const templates=Object.values(route.trips).filter(t=>t.times.length>=14);
     route.trips={};
-    for(let j=0;j<(i<3?17:16);j++) {
+    for(let j=0;j<(i<7?10:9);j++) {
       const t=templates[j%templates.length];
       const id='test-'+route.number+'-'+j;
       const times=t.times.map((_,k)=>[minute+shift-10+k,minute+shift-10+k,1]);

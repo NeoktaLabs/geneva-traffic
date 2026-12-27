@@ -32,7 +32,7 @@ def minutes(value):
     return hour * 60 + minute
 
 
-numbers = {'1', '5', '8', '10', '11', '22', '25'}
+numbers = {'1', '5', '8', '10', '11', '22', '25', '12', '14', '15', '17', '18'}
 feed = next(rows('feed_info'))
 start, end = day(feed['feed_start_date']), day(feed['feed_end_date'])
 agency, = (a for a in rows('agency') if a['agency_name'] == 'Transports Publics Genevois')

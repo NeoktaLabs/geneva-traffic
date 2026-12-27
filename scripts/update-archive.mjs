@@ -10,7 +10,7 @@ import {setTimeout as sleep} from 'node:timers/promises';
 const catalog=JSON.parse(readFileSync('.cache/catalog.txt'));
 const lines=new Set(catalog.map(r=>r.number));
 const curl=['--compressed','--proto','=https','--proto-redir','=https','-fsSL','--max-time','300'];
-const path=date=>'.cache/ist-'+date+'.csv';
+const path=date=>'.cache/network-'+date+'.csv';
 function analyse(args) {
   execFileSync(process.execPath,['scripts/archive.mjs',...args],{stdio:'inherit'});
 }

@@ -7,10 +7,10 @@ import {join} from 'node:path';
 const root=fileURLToPath(new URL('../',import.meta.url));
 const output=join(root,'dist');
 const tmp=mkdtempSync(join(root,'.build-'));
-const lines=[1,5,8,10,11,22,25].map(n=>'data/line'+n+'.js');
+const lines=[1,5,8,10,11,12,14,15,17,18,22,25].map(n=>'data/line'+n+'.js');
 const assets=[
   'index.html','demo.html','styles.css','live.css','journeys.js','app.js','line.js','map.js','schedule.js','realtime.js','traffic.js',
-  'history.js','motion.js','data/durations.js','stream.js','walking.js','planner.js','planner.css','data/foot.js','data/geneva.js',...lines
+  'history.js','motion.js','data/durations.js','data/lanes.js','stream.js','walking.js','planner.js','planner.css','data/foot.js','data/geneva.js',...lines
 ];
 try {
   mkdirSync(join(tmp,'data'));
@@ -46,8 +46,8 @@ try {
 const cache=join(root,'.cache');
 mkdirSync(cache,{recursive:true});
 const read=name=>readFileSync(join(root,name),'utf8');
-const shared=['schedule.js','realtime.js','traffic.js','history.js','motion.js','journeys.js'].map(read).join('\n');
-writeFileSync(join(cache,'shared.mjs'),shared+'\nexport {createSchedule,createRealtime,createTraffic,createJourneys,travelSlot,fillGaps,segmentHistory,motionProfile};\n');
+const shared=['data/lanes.js','schedule.js','realtime.js','traffic.js','history.js','motion.js','journeys.js'].map(read).join('\n');
+writeFileSync(join(cache,'shared.mjs'),shared+'\nexport {createSchedule,createRealtime,createTraffic,createJourneys,travelSlot,fillGaps,segmentHistory,motionProfile,roadMotion};\n');
 const catalog=lines.map(file=>{
   const source=read(file);
   return JSON.parse(source.slice(source.indexOf('=')+1,source.lastIndexOf(';')));
