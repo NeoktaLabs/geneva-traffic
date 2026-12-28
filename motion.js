@@ -1,4 +1,50 @@
 
+// Regrouper les quais d'un même terminus, jamais les directions opposées.
+function originHistory(route,run,archive) {
+  if(archive?.version!==route.version || run.cancelled) return null;
+  const line=archive.origins?.[route.number];
+  if(!line) return null;
+  const key=run.direction+'-'+run.pattern.ids[0].split(':')[3];
+  const slot=travelSlot(run.serviceDate,route.trips[run.id]?.times[0][1]??run.times[0][1]);
+  return line[slot]?.[key]||line.all?.[key]||null;
+}
+
+// Sans repère corrigé, résorber progressivement le décalage initial.
+// Une projection ne débloque jamais une course encore incertaine.
+function originTimeline(route,run,m,archive) {
+  const start=run.times[0][1],window=Math.min(10,run.times.at(-1)[0]-start);
+  if(m>=start+window || run.anchor>=0 || run.lastPassed>=0) return null;
+  const delay=run.changes?.[0]?.[1];
+  if(run.changes?.some((pair,i)=>i>0 && pair.some((v,j)=>v && run.times[i][j]<=m))) return null;
+  if(delay && (delay<0 || !Number.isInteger(start) || m>=start+.5)) return null;
+  const prior=originHistory(route,run,archive);
+  // Une seule prévision tardive, arrondie à la minute, peut encore être
+  // révisée. Attendre au plus un cycle, sans cumuler les deux retards.
+  if(delay) return prior?.[0]>60*(m-start+delay)?{hold:true}:null;
+  if(!prior?.[0] || prior[0]>=window*30) return null;
+  const shift=t=>t+prior[0]/60*Math.max(0,1-(t-start)/window);
+  return {prior,times:run.times.map(([a,d])=>[shift(a),shift(d)])};
+}
+
+// Indicateur qualitatif, sans prétendre mesurer une probabilité GPS.
+function positionQuality(bus,minute,now) {
+  const {run,next,live,profile,prior}=bus;
+  const age=(now-run.received)/1000;
+  const anchored=live && !live.tentative && live.anchor===next-1;
+  const elapsed=anchored?(minute-run.shift-run.times[live.anchor][1])*60:Infinity;
+  const spread=profile?.feedback?.[2]??profile?.base?.[3]??45;
+  const weak=!run.changes || !Number.isFinite(age) || age<0 || age>=65 || live?.tentative ||
+    (live && !anchored) || prior || spread>75;
+  const strong=!weak && anchored && elapsed<=100 && age<45 && spread<=35 &&
+    profile?.base?.[1]>=12 && !bus.waiting;
+  const level=weak?'faible':strong?'bonne':'moyenne';
+  const radius=Math.max(weak?60:strong?15:30,spread,prior?.[2]||0);
+  const eta=(bus.arrive+run.shift)*60;
+  const from=Math.max(Math.floor(minute),Math.floor((eta-radius)/60));
+  const to=Math.ceil((eta+radius)/60);
+  return {level,from,to};
+}
+
 // Simulation locale, distincte des heures affichées aux arrêts. Une prévision
 // ultérieure ne donne ni la vitesse ni l'heure d'arrivée de ce trajet.
 function roadMotion(route,run,m,traffic,model,archive,previous) {
@@ -43,8 +89,11 @@ function roadMotion(route,run,m,traffic,model,archive,previous) {
     // Le trafic routier, les passages récents et les données de ralentissement
     // sont des estimations concurrentes d'un même retard.
     const free=Math.max(10,Math.min(normal,trend));
-    const duration=Math.max(10,Math.round(fluid!=null ?
+    const rawDuration=Math.max(10,Math.round(fluid!=null ?
       trend*(1+.5*(fluid-1)) : Math.max(trend,typical,free*(1+.8*(factor-1)))));
+    const errors=archive?.version===route.version && !tentative && i===anchor && archive.errors?.[route.number];
+    const feedback=errors?.[slot]?.[key]||errors?.all?.[key];
+    const duration=Math.max(10,rawDuration+(feedback?.[0]??0));
     const distance=f=>roads?roads.distance(segment,f,free,duration):length*f;
     // À la réception d'une nouvelle carte du trafic, le temps déjà roulé
     // reste acquis. Repartir de la distance atteinte avec le nouveau profil.
@@ -61,7 +110,7 @@ function roadMotion(route,run,m,traffic,model,archive,previous) {
     const eta=depart+duration;
     if(now<eta) {
       const d=distance(Math.max(0,(now-depart)/duration));
-      const profile={base,recent,normal,duration,traffic:factor>1,fluid:fluid!=null,reserved:segment.reserved||0};
+      const profile={base,recent,normal,duration,feedback,correction:duration-rawDuration,slot,traffic:factor>1,fluid:fluid!=null,reserved:segment.reserved||0};
       return {next:i+1,depart:depart/60,arrive:eta/60,profile,d,anchor,tentative,
         state:{anchor,tentative,stamp,index:i,depart,distance:d,at:now,duration,free,roads}};
     }

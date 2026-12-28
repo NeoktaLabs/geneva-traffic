@@ -5,8 +5,8 @@ const lifetime=42*86400000;
 
 export function prepare(route) {
   const schedule=createSchedule(route);
-  const {decode,originAt}=createRealtime(route,schedule);
-  return {route,schedule,decode,originAt};
+  const {decode,originAt,shared}=createRealtime(route,schedule);
+  return {route,schedule,decode,originAt,shared};
 }
 
 export function localTime(schedule,now) {

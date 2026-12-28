@@ -1,0 +1,39 @@
+name: Calibration quotidienne
+on:
+  schedule:
+    - cron: '37 6 * * *'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: transit-calibration
+  cancel-in-progress: false
+jobs:
+  archives:
+    if: vars.TRANSIT_WORKER_URL != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - uses: actions/cache@v5
+        with:
+          path: .cache/network-*.csv
+          key: ist-v1-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: ist-v1-
+      - name: Comparer les arrivées et actualiser les estimations
+        run: npm run archive:sync
+        env:
+          TRANSIT_WORKER_URL: ${{ vars.TRANSIT_WORKER_URL }}
+          CALIBRATION_TOKEN: ${{ secrets.CALIBRATION_TOKEN }}
+      - name: Garder uniquement les quatorze dernières journées dans le cache du runner
+        run: |
+          node --input-type=module <<'JS'
+          import {readdirSync,unlinkSync} from 'node:fs';
+          const files=readdirSync('.cache').filter(f=>/^network-\d{4}-\d\d-\d\d\.csv$/.test(f)).sort();
+          for(const f of files.slice(0,-14)) unlinkSync('.cache/'+f);
+          JS

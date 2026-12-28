@@ -47,7 +47,9 @@ const cache=join(root,'.cache');
 mkdirSync(cache,{recursive:true});
 const read=name=>readFileSync(join(root,name),'utf8');
 const shared=['data/lanes.js','schedule.js','realtime.js','traffic.js','history.js','motion.js','journeys.js'].map(read).join('\n');
-writeFileSync(join(cache,'shared.mjs'),shared+'\nexport {createSchedule,createRealtime,createTraffic,createJourneys,travelSlot,fillGaps,segmentHistory,motionProfile,roadMotion};\n');
+writeFileSync(join(cache,'shared.mjs'),shared+'\nexport {createSchedule,createRealtime,createTraffic,createJourneys,travelSlot,fillGaps,segmentHistory,motionProfile,roadMotion,trafficSnapshot,originHistory,positionQuality};\n');
+const durations=read('data/durations.js');
+writeFileSync(join(cache,'durations.txt'),durations.slice(durations.indexOf('=')+1,durations.lastIndexOf(';')));
 const catalog=lines.map(file=>{
   const source=read(file);
   return JSON.parse(source.slice(source.indexOf('=')+1,source.lastIndexOf(';')));

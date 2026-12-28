@@ -39,7 +39,9 @@ test('Les tracés apparaissent uniquement à la sélection d’un véhicule ou d
   assert.deepEqual(await lines(),[]);
   await page.locator('.marker:visible').first().evaluate(b=>b.click());
   assert.deepEqual(await lines(),['5']);
-  assert.match(await page.innerText('#selection'),/Arrivée théorique/);
+  assert.match(await page.innerText('#selection'),/Arrivée (théorique|estimée)/);
+  assert.match(await page.innerText('#selection'),/Confiance faible/);
+  assert.match(await page.innerText('.next-call'),/\d\d:\d\d – \d\d:\d\d/);
   await page.click('#details .close');
   assert.deepEqual(await lines(),[]);
   await page.fill('#search','Le Pommier');
@@ -47,6 +49,24 @@ test('Les tracés apparaissent uniquement à la sélection d’un véhicule ou d
   assert.deepEqual(await lines(),['5','8','22']);
   await page.click('#details .close');
   assert.deepEqual(await lines(),[]);
+});
+
+test('Petit écran · départ habituel du 25, heure officielle et fourchette lisible',async t=>{
+  const page=await browser.newPage({offline:true,viewport:{width:320,height:750}});
+  t.after(()=>page.close());
+  await page.clock.setFixedTime(new Date('2026-12-24T10:59:35Z'));
+  await page.goto(pathToFileURL('index.html').href+'?ligne=25');
+  await page.fill('#search','Jardin Botanique');
+  await page.press('#search','Enter');
+  const row=page.locator('#rows .board-row').filter({hasText:'Vallard'}).first();
+  assert.match(await row.innerText(),/Départ habituel vers 12:02/);
+  assert.equal(await row.locator('.times b').innerText(),'12:00');
+  await page.click('#details .close');
+  await page.click('#fit');
+  await page.locator('.marker:visible').first().evaluate(b=>b.click());
+  assert.equal(await page.locator('.marker.selected').getAttribute('data-confidence'),'faible');
+  assert.ok(await page.locator('.segment').evaluate(el=>el.scrollWidth<=el.clientWidth));
+  assert.ok(await page.locator('.next-call b').evaluate(el=>el.getBoundingClientRect().right<=innerWidth-16));
 });
 
 for (const width of [1250,390,320]) {
@@ -383,6 +403,7 @@ test('Carte en ligne · durée habituelle du 22 et arrêt de la consultation en 
   await page.waitForSelector('#selection .leg-progress');
   assert.match(await page.innerText('#selection'),/Départ probable · Jardin Botanique à 11:34/);
   assert.match(await page.innerText('#selection'),/Passage non confirmé par les TPG/);
+  assert.match(await page.innerText('#selection'),/Confiance (bonne|moyenne)/);
   assert.match(await page.innerText('#selection'),/Arrivée probable/);
   assert.match(await page.innerText('#selection .next-call'),/Sécheron, gare\s*≈ 11:36/);
   assert.match(await page.innerText('#selection'),/Voie bus/);

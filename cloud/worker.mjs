@@ -1,3 +1,5 @@
+import {projections,journal,validArchive} from './calibration.mjs';
+import durations from '../.cache/durations.txt';
 import stops from '../.cache/stations.txt';
 import {stationIndex,freshState,collect,cadence,send,broadcast} from './live.mjs';
 import {DurableObject} from 'cloudflare:workers';
@@ -10,11 +12,60 @@ export class TravelTimes extends DurableObject {
     super(ctx,env);
     this.lines=JSON.parse(catalog).map(prepare);
     this.version=this.lines[0].route.version;
+    this.archive=JSON.parse(durations);
+    this.journal=journal(ctx.storage.sql);
+    ctx.blockConcurrencyWhile(async()=>{
+      const saved=await ctx.storage.get('calibration');
+      if(saved?.version===this.version && saved.dates.at(-1)>=this.archive.dates.at(-1)) this.useArchive(saved);
+    });
     this.traffic=createTraffic();
     this.stations=stationIndex(JSON.parse(stops));
   }
 
+  useArchive(data) {
+    this.archive=data;
+    this.archiveFrame=JSON.stringify({version:this.version,archive:data});
+  }
+
+  // Distribuer les agrégats par petits lots sur les alarmes existantes.
+  // L'attachement survit à une mise en veille de l'objet.
+  sendArchives(clients) {
+    if(!this.archiveFrame) return;
+    let budget=8*1024*1024;
+    const day=this.archive.dates.at(-1);
+    for(const ws of clients) {
+      const state=ws.deserializeAttachment()||{};
+      if(state.day===day || ws.bufferedAmount>64000) continue;
+      send(ws,this.archiveFrame);
+      ws.serializeAttachment({...state,day});
+      budget-=this.archiveFrame.length;
+      if(budget<this.archiveFrame.length) break;
+    }
+  }
+
+  async calibration(request) {
+    const today=localTime(this.lines[0].schedule,Date.now()).date;
+    if(request.method==='GET') {
+      const date=new URL(request.url).searchParams.get('date');
+      if(!/^\d{4}-\d\d-\d\d$/.test(date) || date>=today) return new Response(null,{status:400});
+      return Response.json(this.journal.read(date,this.version),{headers:{'Cache-Control':'no-store'}});
+    }
+    if(request.method!=='PUT') return new Response(null,{status:405});
+    const size=Number(request.headers.get('Content-Length'));
+    if(!size || size>750000) return new Response(null,{status:413});
+    const data=await request.json().catch(()=>null);
+    if(!validArchive(data,this.lines,today)) return new Response(null,{status:422});
+    return this.ctx.blockConcurrencyWhile(async()=>{
+      if(data.dates.at(-1)<this.archive.dates.at(-1)) return new Response(null,{status:409});
+      await this.ctx.storage.put('calibration',data);
+      this.useArchive(data);
+      this.sendArchives(this.ctx.getWebSockets());
+      return Response.json({updated:data.dates.at(-1)});
+    });
+  }
+
   async fetch(request) {
+    if(new URL(request.url).pathname==='/api/calibration') return this.calibration(request);
     if(request.headers.get('Upgrade')?.toLowerCase()!=='websocket') return new Response(null,{status:426});
     const [client,server]=Object.values(new WebSocketPair());
     this.ctx.acceptWebSocket(server);
@@ -30,6 +81,7 @@ export class TravelTimes extends DurableObject {
     this.initial??=JSON.stringify({version:this.version,at:this.live.at,trips:this.live.trips,
       traffic:this.live.traffic,model:this.live.model});
     send(server,this.initial);
+    this.sendArchives([server]);
     return new Response(null,{status:101,webSocket:client});
   }
 
@@ -41,7 +93,7 @@ export class TravelTimes extends DurableObject {
     }
     const count=last && now-last.start<60000 ? last.count+1 : 1;
     if(count>30) {ws.close(1008,'Trop de changements');return}
-    ws.serializeAttachment({id,start:count===1?now:last.start,count});
+    ws.serializeAttachment({day:last?.day,id,start:count===1?now:last.start,count});
     if(!id) return;
     const live=this.live??await this.ctx.storage.get('live');
     const board=live?.boards[id];
@@ -78,6 +130,14 @@ export class TravelTimes extends DurableObject {
     await storage.put('live',live);
     // Inclure aussi les connexions acceptées pendant les requêtes réseau.
     broadcast(this.ctx.getWebSockets(),frame,boards);
+    this.sendArchives(clients);
+    const bucket=Math.floor(now/30000);
+    if(this.env.CALIBRATION_TOKEN?.length>=32 && bucket!==this.bucket) {
+      this.bucket=bucket;
+      try {
+        this.journal.write(projections(this.lines,live,this.archive,now),now,this.version);
+      } catch {console.warn('Échantillon de calibration indisponible')}
+    }
 
   }
 
@@ -90,6 +150,7 @@ export class TravelTimes extends DurableObject {
     const meta=await storage.get('meta') || {};
     if(meta.tick>=tick) return;
     meta.tick=tick;
+    if(tick%30===0) this.journal.prune(now);
     await storage.put('meta',meta);
     let roads=meta.version===this.version ? meta.roads : [];
     roads=roads.filter(r=>now-r.at<2*3600000);
@@ -136,7 +197,7 @@ export class TravelTimes extends DurableObject {
       lastSample=Math.max(lastSample,state.lastSample||0);
       stats[key.slice(5)]=publish(state,slot,now);
     }
-    return {at:now,version:this.version,lastSample,slot,stats};
+    return {at:now,version:this.version,lastSample,slot,stats,archiveDate:this.archive.dates.at(-1)};
   }
 }
 
@@ -147,6 +208,15 @@ export default {
   },
   async fetch(request,env,ctx) {
     const url=new URL(request.url);
+    if(url.pathname==='/api/calibration') {
+      if(!env.CALIBRATION_TOKEN || env.CALIBRATION_TOKEN.length<32) return new Response(null,{status:404});
+      const enc=new TextEncoder();
+      const actual=enc.encode(request.headers.get('Authorization')||'');
+      const expected=enc.encode('Bearer '+env.CALIBRATION_TOKEN);
+      if(actual.length!==expected.length || !crypto.subtle.timingSafeEqual(actual,expected))
+        return new Response(null,{status:403});
+      return collector(env).fetch(request);
+    }
     if(url.pathname==='/api/live') {
       if(request.method!=='GET' || request.headers.get('Upgrade')?.toLowerCase()!=='websocket')
         return new Response(null,{status:426});

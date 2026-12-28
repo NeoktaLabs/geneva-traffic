@@ -4,9 +4,9 @@ import {Miniflare,Response,convertV4MiniflareOptions} from 'miniflare';
 import {readFileSync} from 'node:fs';
 import {createSchedule} from '../.cache/shared.mjs';
 
-export function localWorker(service,catalog,pages=false) {
+export function localWorker(service,catalog,pages=false,bindings={}) {
   const modules={
-    'cloud/worker.mjs':'esm','cloud/learning.mjs':'esm','cloud/live.mjs':'esm',
+    'cloud/worker.mjs':'esm','cloud/calibration.mjs':'esm','.cache/durations.txt':'text','cloud/learning.mjs':'esm','cloud/live.mjs':'esm',
     '.cache/stations.txt':'text','.cache/shared.mjs':'esm','.cache/catalog.txt':'text'
   };
   const workers=[{name:'local',compatibilityDate:'2026-12-17',
@@ -14,6 +14,7 @@ export function localWorker(service,catalog,pages=false) {
         type:type==='text'?'Text':'ESModule',path,
         contents:catalog && path==='.cache/catalog.txt'?JSON.stringify(catalog):readFileSync(path,'utf8')
       })),
+      bindings,
       durableObjects:{TIMES:{className:'TravelTimes',useSQLite:true}},
       outboundService:service
     }];

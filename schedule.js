@@ -69,14 +69,16 @@ function createSchedule(route) {
     const margin=run.changes && archive ? 4 : 0;
     if (run.cancelled || run.departureUncertain || minute<run.begin || minute>=run.finish+margin) return null;
     const m = minute-run.shift;
-    const live=archive && roadMotion(route,run,m,traffic,model,archive,previous);
+    const origin=archive && originTimeline(route,run,m,archive);
+    if(origin && (origin.hold || m<origin.times[0][1])) return null;
+    const live=!origin && archive && roadMotion(route,run,m,traffic,model,archive,previous);
     if(live?.ended) return null;
-    const motion=!live && archive && motionProfile(route,run,traffic,model,archive);
+    const motion=origin || (!live && archive && motionProfile(route,run,traffic,model,archive));
     const timeline=motion?.times||run.times;
     const next = live?.next??timeline.findIndex(([arrival])=>arrival>m);
     if(next<=0) return null;
     const depart=live?.depart??timeline[next-1][1],arrive=live?.arrive??timeline[next][0];
-    const profile=live?.profile??motion?.profiles[next-1];
+    const profile=live?.profile??motion?.profiles?.[next-1];
     const segment=segments[run.pattern.links[next-1]];
     const {path,lengths}=segment;
     const progress=Math.max(0,(m-depart)/(arrive-depart));
@@ -112,7 +114,7 @@ function createSchedule(route) {
     while (from>0 && lengths[from]>d-24) from--;
     while (to<path.length-1 && lengths[to]<d+24) to++;
     const bearing=Math.atan2(path[to][1]-path[from][1],path[to][0]-path[from][0]);
-    return {run,next,xy,pathIndex:i,arrive,bearing,typical,profile,live,waiting:m<depart,trafficAdjusted};
+    return {run,next,xy,pathIndex:i,arrive,prior:origin?.prior,bearing,typical,profile,live,waiting:m<depart,trafficAdjusted};
   }
   function departures(runs,name,minute) {
     const result = [];

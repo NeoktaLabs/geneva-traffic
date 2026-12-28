@@ -26,6 +26,7 @@ test('Worker local · déclenchement, stockage SQLite, cache et API en lecture s
   assert.equal(calls.length,2);
   const trip=calls.find(url=>url.hostname==='transport.opendata.ch');
   assert.equal(trip.searchParams.get('id'),'.ojp-92-22-I.1.TA.230.j27');
+  assert.equal((await mf.dispatchFetch('http://localhost/api/calibration')).status,404);
   const api='http://localhost/api/times';
   const response=await mf.dispatchFetch(api);
   assert.equal(response.status,200);

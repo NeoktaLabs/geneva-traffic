@@ -1,11 +1,13 @@
-// Tâche locale optionnelle. Le CSV national est trop volumineux pour une
+// Traitement local ou quotidien via GitHub Actions. Le CSV national est trop volumineux pour une
 // alarme du Worker. Seuls les arrêts du réseau sont conservés dans .cache.
 import {execFileSync,spawn} from 'node:child_process';
-import {existsSync,readFileSync,renameSync,createWriteStream} from 'node:fs';
+import {exchange} from './exchange.mjs';
+import {existsSync,readFileSync,renameSync,createWriteStream,writeFileSync} from 'node:fs';
 import {createInterface} from 'node:readline';
 import {once} from 'node:events';
 import {pipeline} from 'node:stream/promises';
 import {setTimeout as sleep} from 'node:timers/promises';
+import {pathToFileURL} from 'node:url';
 
 const catalog=JSON.parse(readFileSync('.cache/catalog.txt'));
 const lines=new Set(catalog.map(r=>r.number));
@@ -35,8 +37,8 @@ async function download(url,date) {
   if(status!==0 || found.size!==lines.size) throw Error('Archive incomplète '+date);
   renameSync(file,path(date));
 }
-async function update() {
-  const html=execFileSync('curl',[...curl,'https://data.opentransportdata.swiss/en/dataset/ist-daten-v2'],{encoding:'utf8'});
+export async function update(worker=null,html=null) {
+  html??=execFileSync('curl',[...curl,'https://data.opentransportdata.swiss/en/dataset/ist-daten-v2'],{encoding:'utf8',maxBuffer:8*1024*1024});
   const links=new Map();
   for(const [,url,date] of html.matchAll(/href="(https:\/\/data\.opentransportdata\.swiss\/dataset\/[\da-f-]+\/resource\/[\da-f-]+\/download\/(\d{4}-\d\d-\d\d)_istdaten\.csv)"/gi)) {
     if(date>=catalog[0].start && date<=catalog[0].end) links.set(date,url);
@@ -45,28 +47,39 @@ async function update() {
   const latest=dates.at(-1);
   if(!latest) throw Error('Aucune archive compatible avec cette édition GTFS');
   const saved=JSON.parse(readFileSync('data/durations.js','utf8').split('=')[1].split(';')[0]);
-  if(saved.version===catalog[0].version && saved.dates.at(-1)>=latest) {
+  if(!worker && saved.version===catalog[0].version && saved.dates.at(-1)>=latest) {
     console.log('Données déjà à jour',latest);
     return;
   }
   // Au premier lancement, récupérer aussi un jour ouvré et un week-end
   // antérieurs pour disposer des deux types de journée.
-  const previous=dates.slice(0,-1);
+  const previous=dates.slice(-14,-1);
   const weekend=d=>[0,6].includes(new Date(d).getUTCDay());
   for(const type of [false,true]) {
     const days=previous.filter(d=>weekend(d)===type);
     if(days.length && !days.some(d=>existsSync(path(d)))) await download(links.get(days.at(-1)),days.at(-1));
   }
+  if(previous.length) await download(links.get(previous.at(-1)),previous.at(-1));
   await download(links.get(latest),latest);
   const files=previous.filter(d=>existsSync(path(d))).slice(-13).map(path);
   if(!files.length) throw Error('Une journée antérieure est requise pour la comparaison.');
+  if(worker) {
+    for(const date of [...previous.filter(d=>existsSync(path(d))),latest]) {
+      const journal=await worker.read(date,catalog[0].version);
+      writeFileSync('.cache/forecasts-'+date+'.json',JSON.stringify(journal));
+    }
+  }
   analyse([...files,'--check='+path(latest),'--dry-run']);
   analyse([...files,path(latest)]);
   execFileSync(process.execPath,['scripts/build.mjs'],{stdio:'inherit'});
+  if(worker) {
+    const archive=JSON.parse(readFileSync('.cache/durations.txt'));
+    console.log('Modèle publié pour le',await worker.publish(archive));
+  }
 }
 const watch=process.argv.includes('--watch');
-do {
-  try { await update(); }
+if(process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href) do {
+  try { await update(process.argv.includes('--sync')?exchange(process.env):null); }
   catch(error) {
     if(!watch) throw error;
     console.error(error.message);

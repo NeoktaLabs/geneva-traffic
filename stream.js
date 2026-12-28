@@ -3,6 +3,7 @@
 function createLiveStream(version) {
   const trips=new Map(),boards=new Map();
   let socket=null,started=0,retryAt=0,failures=0,received=0,lastData=0;
+  let archive=null;
   let watched='',traffic=null,model=null,lastFrame=0;
   function failed(ws) {
     if(ws!==socket) return;
@@ -35,6 +36,11 @@ function createLiveStream(version) {
           return;
         }
         if(frame.version!==version) {failed(ws);return}
+        if(frame.archive) {
+          if(frame.archive.version===version && frame.archive.dates?.length &&
+            (!archive || frame.archive.dates.at(-1)>=archive.dates.at(-1))) archive=frame.archive;
+          return;
+        }
         if(!frame.at || frame.at<lastFrame || frame.at>at+30000 || at-frame.at>=90000) return;
         lastFrame=frame.at;
         received=at;
@@ -63,7 +69,7 @@ function createLiveStream(version) {
     else if(traffic?.roads.some(r=>now-r.time>=300000))
       traffic=trafficSnapshot({timestamp:traffic.timestamp,flow:traffic.flow,roads:traffic.roads.filter(r=>now-r.time<300000)});
     if(model && (model.version!==version || now-model.at>=1200000)) model=null;
-    return {trips,board:boards.get(id),traffic,model,lastData,
+    return {trips,archive,board:boards.get(id),traffic,model,lastData,
       available:lastData>0 && now-lastData<90000 && now>=lastData-30000,
       connecting:!!socket && now-started<15000 && !lastData};
   }

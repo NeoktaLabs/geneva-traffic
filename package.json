@@ -3,6 +3,7 @@
   "private": true,
   "type": "module",
   "scripts": {
+    "archive:sync": "npm run build && node scripts/update-archive.mjs --sync",
     "archive:update": "npm run build && node scripts/update-archive.mjs",
     "postarchive": "npm run build",
     "prearchive": "npm run build",
