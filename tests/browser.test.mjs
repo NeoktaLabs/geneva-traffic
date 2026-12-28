@@ -7,6 +7,48 @@ let browser;
 before(async()=>{browser=await chromium.launch({channel:'chrome',headless:true})});
 after(async()=>{await browser?.close()});
 
+test('Les tracés apparaissent uniquement à la sélection d’un véhicule ou d’un arrêt',async t=>{
+  const page=await browser.newPage({offline:true,viewport:{width:390,height:844}});
+  t.after(()=>page.close());
+  await page.clock.setFixedTime(new Date('2026-12-24T08:41:20Z'));
+  await page.addInitScript(()=>{
+    window.strokes=new Set();
+    const proto=CanvasRenderingContext2D.prototype;
+    for(const method of ['clearRect','stroke']) {
+      const original=proto[method];
+      proto[method]=function(...args) {
+        if(this.canvas.matches('#map canvas')) {
+          if(method==='clearRect') window.strokes.clear();
+          else window.strokes.add(this.strokeStyle);
+        }
+        return original.apply(this,args);
+      };
+    }
+  });
+  await page.goto(pathToFileURL('index.html').href);
+  async function lines() {
+    return page.evaluate(async()=>{
+      await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+      return [...document.querySelectorAll('#lines [data-line]')]
+        .filter(b=>window.strokes.has(b.style.getPropertyValue('--color')))
+        .map(b=>b.dataset.line);
+    });
+  }
+  assert.deepEqual(await lines(),[]);
+  await page.click('#lines [data-line="5"]');
+  assert.deepEqual(await lines(),[]);
+  await page.locator('.marker:visible').first().evaluate(b=>b.click());
+  assert.deepEqual(await lines(),['5']);
+  assert.match(await page.innerText('#selection'),/Arrivée théorique/);
+  await page.click('#details .close');
+  assert.deepEqual(await lines(),[]);
+  await page.fill('#search','Le Pommier');
+  await page.press('#search','Enter');
+  assert.deepEqual(await lines(),['5','8','22']);
+  await page.click('#details .close');
+  assert.deepEqual(await lines(),[]);
+});
+
 for (const width of [1250,390,320]) {
   test('Navigation hors ligne, carte et simulation · '+width+' px',async t=>{
     const dark=width===390;
@@ -340,6 +382,9 @@ test('Carte en ligne · durée habituelle du 22 et arrêt de la consultation en 
   await confirm();
   await page.waitForSelector('#selection .leg-progress');
   assert.match(await page.innerText('#selection'),/Départ probable · Jardin Botanique à 11:34/);
+  assert.match(await page.innerText('#selection'),/Passage non confirmé par les TPG/);
+  assert.match(await page.innerText('#selection'),/Arrivée probable/);
+  assert.match(await page.innerText('#selection .next-call'),/Sécheron, gare\s*≈ 11:36/);
   assert.match(await page.innerText('#selection'),/Voie bus/);
   assert.match(await page.innerText('#rows'),/Prévisions du réseau/);
   assert.ok(tiles.length>0 && tiles.length<58);

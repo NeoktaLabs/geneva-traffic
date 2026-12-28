@@ -112,7 +112,7 @@ function createSchedule(route) {
     while (from>0 && lengths[from]>d-24) from--;
     while (to<path.length-1 && lengths[to]<d+24) to++;
     const bearing=Math.atan2(path[to][1]-path[from][1],path[to][0]-path[from][0]);
-    return {run,next,xy,bearing,typical,profile,live,waiting:m<depart,trafficAdjusted};
+    return {run,next,xy,pathIndex:i,arrive,bearing,typical,profile,live,waiting:m<depart,trafficAdjusted};
   }
   function departures(runs,name,minute) {
     const result = [];

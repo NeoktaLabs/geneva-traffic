@@ -1,3 +1,63 @@
+// L'index du tronçon vient de l'interpolation elle-même. Une projection
+// sur le point géométrique le plus proche serait ambiguë dans les boucles.
+function remainingLinks(bus) {
+  const {route,run,next,xy,pathIndex}=bus;
+  return run.pattern.links.slice(next-1).map((id,k)=>{
+    const segment=route.segments[id];
+    const path=k===0?[xy,...segment.path.slice(pathIndex)]:segment.path;
+    return {path,color:route.color,approx:segment.source!==route.number};
+  });
+}
+
+function stationLinks(routes,name) {
+  const links=[],stops=new Set();
+  for(const route of routes) {
+    const paths=new Set();
+    const patterns=new Set(route.runs.filter(r=>!r.cancelled && r.shift<=0).map(r=>r.pattern));
+    for(const pattern of patterns) {
+      if(!pattern.ids.some(id=>route.stops[id].name===name)) continue;
+      for(const id of pattern.ids) stops.add(route.stops[id].name);
+      for(const id of pattern.links) paths.add(id);
+    }
+    for(const id of paths) {
+      const {path,source}=route.segments[id];
+      links.push({path,color:route.color,approx:source!==route.number});
+    }
+  }
+  // Les lignes 5 et 8 partagent notamment les mêmes points au Pommier.
+  // Écarter leurs couleurs en pixels sans modifier les coordonnées métier.
+  const shared=new Map();
+  for(const {path,color} of links) for(const point of path) {
+    const key=point.join();
+    if(!shared.has(key)) shared.set(key,new Set());
+    shared.get(key).add(color);
+  }
+  for(const link of links) {
+    link.offsets=link.path.map((p,i,path)=>{
+      const colors=shared.get(p.join());
+      if(colors.size<2) return null;
+      const a=path[Math.max(0,i-2)],b=path[Math.min(path.length-1,i+2)];
+      const dx=b[0]-a[0],dy=b[1]-a[1],distance=Math.hypot(dx,dy);
+      if(!distance) return null;
+      const rank=[...colors].indexOf(link.color)-(colors.size-1)/2;
+      const shift=rank*Math.min(3.5,12/colors.size)/distance;
+      return [-dy*shift,dx*shift];
+    });
+  }
+  return {links,stops};
+}
+
+function extent(links) {
+  const bounds=[Infinity,-Infinity,Infinity,-Infinity];
+  for(const {path} of links) for(const [x,y] of path) {
+    bounds[0]=Math.min(bounds[0],x);
+    bounds[1]=Math.max(bounds[1],x);
+    bounds[2]=Math.min(bounds[2],y);
+    bounds[3]=Math.max(bounds[3],y);
+  }
+  return bounds;
+}
+
 // Plan local en mètres MN95. Les pictogrammes HTML gardent leur taille au zoom.
 function createMap(root, selectStop, short, selectQuay) {
   const canvas = root.querySelector('canvas'), ctx = canvas.getContext('2d');
@@ -29,9 +89,14 @@ function createMap(root, selectStop, short, selectQuay) {
   ];
   let width,height,cx,cy,scale,base,links=[],selected='',stations=[],vehicles=[],position=null;
   let zoomLimit=3,dirty=false,autoCenter=true;
-  let highlighted=null,traffic=null,quays=[],quayCode=null;
+  let servingStops=null,highlighted=null,traffic=null,quays=[],quayCode=null;
   const $=id=>document.getElementById(id);
   const mobile=()=>innerWidth<=760;
+  function minScale() {
+    if(!links.length || !mobile()) return base;
+    const v=viewport();
+    return Math.max(width/(last.x+size-first.x),v.h/(last.y+size-first.y));
+  }
   const me=$('me');
   function viewport() {
     const card=document.querySelector('header').getBoundingClientRect();
@@ -121,7 +186,9 @@ function createMap(root, selectStop, short, selectQuay) {
   function draw() {
     const dx = width/(2*scale), dy = height/(2*scale);
     cx=clamp(cx,first.x+dx,last.x+size-dx);
-    cy=clamp(cy,first.y+dy,last.y+size-dy);
+    const panel=links.length && mobile()?$('details').getBoundingClientRect().height:0;
+    const cover=panel?document.querySelector('header').getBoundingClientRect().bottom:0;
+    cy=clamp(cy,first.y+dy-cover/scale,last.y+size-dy+panel/scale);
     // Résoudre light-dark() via une propriété CSS typée avant le dessin dans le canvas.
     const color = key=>palette[key];
     ctx.setTransform(canvas.width/width,0,0,canvas.height/height,0,0);
@@ -186,29 +253,30 @@ function createMap(root, selectStop, short, selectQuay) {
       }
     }
     if(preview) drawPreview();
-    else for (const {path,approx,color} of links) {
+    else for (const {path,approx,color,offsets} of links) {
       ctx.beginPath();
-      for (const p of path) ctx.lineTo(...p);
+      for(let i=0;i<path.length;i++) {
+        const offset=offsets?.[i];
+        if(offset) ctx.lineTo(path[i][0]+offset[0]/scale,path[i][1]+offset[1]/scale);
+        else ctx.lineTo(...path[i]);
+      }
       ctx.setLineDash(approx?[5/scale,6/scale]:[]);
-      ctx.lineWidth=(scale>.16?4:3)/scale;
+      ctx.lineWidth=(highlighted?4.5:scale>.16?4:3)/scale;
       ctx.strokeStyle=color;
-      ctx.globalAlpha=highlighted && highlighted.route.color!==color ? .3 : .72;
+      ctx.globalAlpha=highlighted ? .94 : .7;
       ctx.stroke();
     }
-    if(!preview && highlighted) {
-      const {route,run,next}=highlighted;
-      const part=route.segments[run.pattern.links[next-1]];
-      ctx.beginPath();
-      for(const p of part.path) ctx.lineTo(...p);
-      ctx.strokeStyle=route.color;
-      ctx.setLineDash([]);
-      ctx.lineWidth=19/scale;
-      ctx.globalAlpha=.21;
-      ctx.stroke();
-      ctx.lineWidth=5/scale;
+    if(!preview && highlighted && links.length) {
+      const [x,y]=links.at(-1).path.at(-1);
       ctx.globalAlpha=1;
-      if(part.source!==route.number) ctx.setLineDash([5/scale,6/scale]);
-      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(x,y,6/scale,0,Math.PI*2);
+      ctx.fillStyle=highlighted.route.color;
+      ctx.fill();
+      ctx.beginPath();
+      ctx.arc(x,y,2.5/scale,0,Math.PI*2);
+      ctx.fillStyle=palette.mapland;
+      ctx.fill();
     }
     ctx.restore();
     if(preview) {
@@ -223,7 +291,7 @@ function createMap(root, selectStop, short, selectQuay) {
     }
     if(position) place(me,position);
     $('plus').disabled=scale>=zoomLimit;
-    $('minus').disabled=scale<=base;
+    $('minus').disabled=scale<=minScale();
   }
   function placeQuays() {
     const used=[];
@@ -256,18 +324,21 @@ function createMap(root, selectStop, short, selectQuay) {
     const compact=scale<.13;
     const w=compact?26:31,h=compact?32:37;
     const offsets=[[0,0],[w,0],[-w,0],[0,h],[0,-h],[w,h],[-w,h],[w,-h],[-w,-h],[2*w,0],[-2*w,0]];
+    const colors=selected?new Set(links.map(link=>link.color)):null;
     const ordered=highlighted?[highlighted,...vehicles.filter(v=>v!==highlighted)]:vehicles;
     for(const v of ordered) {
       const {button}=v,[u,t]=screen(v.xy);
+      const muted=highlighted?v!==highlighted:colors?.size>0 && !colors.has(v.route.color);
+      button.classList.toggle('muted',muted);
       button.hidden=u<0 || t<0 || u>width || t>height;
       if(button.hidden) continue;
-      const free=offsets.find(([dx,dy])=>{
+      const free=!muted && v!==highlighted && offsets.find(([dx,dy])=>{
         const x=u+dx,y=t+dy;
         return x>=16 && x<=width-16 && y>=14 && y<=height-26 &&
           !placed.some(([px,py])=>Math.abs(x-px)<w-.01 && Math.abs(y-py)<h-.01);
       });
-      const [dx,dy]=v===highlighted?[0,0]:free||[0,0];
-      placed.push([u+dx,t+dy]);
+      const [dx,dy]=free||[0,0];
+      if(!muted) placed.push([u+dx,t+dy]);
       button.classList.toggle('compact',compact && v!==highlighted);
       button.classList.toggle('offset',!!(dx||dy));
       button.style.setProperty('--anchor-x',-dx+'px');
@@ -282,13 +353,16 @@ function createMap(root, selectStop, short, selectQuay) {
     const header=document.querySelector('header').getBoundingClientRect();
     const occupied = [[header.left,header.top,header.right,header.bottom]];
     for(const v of vehicles) {
+      if(highlighted && highlighted!==v) continue;
       const [x,y]=screen(v.xy);
       occupied.push([x-15,y-18,x+15,y+26]);
     }
     const visible = [];
+    const remaining=highlighted ? new Set(highlighted.run.pattern.ids.slice(highlighted.next)
+      .map(id=>highlighted.route.stops[id].name)) : servingStops;
     for (const s of stations) {
       const [x,y]=screen(s.xy);
-      const show=selected===s.name || s.main || scale>.25;
+      const show=selected===s.name || (remaining?remaining.has(s.name):s.main) || scale>.25;
       const hidden = (selected===s.name && quays.length>0 && scale>=.22) || !show || x<0 || y<0 || x>width || y>height;
       const pressed=String(selected===s.name);
       if(s.button.getAttribute('aria-pressed')!==pressed) s.button.setAttribute('aria-pressed',pressed);
@@ -318,7 +392,8 @@ function createMap(root, selectStop, short, selectQuay) {
         break;
       }
     }
-    const priority = [selected,'Genève, gare Cornavin','Genève, Bel-Air','Genève, Jardin Botanique',
+    const terminal=highlighted && highlighted.route.stops[highlighted.run.pattern.ids.at(-1)].name;
+    const priority = [selected,terminal,'Genève, gare Cornavin','Genève, Bel-Air','Genève, Jardin Botanique',
       'Genève-Aéroport, Terminal','Carouge GE, Rondeau','Genève, Rive','Genève-Eaux-Vives, gare',
       'Thônex, Hôpital Trois-Chêne','Thônex, Vallard','Vernier, Bouchet','Genève, Nations','Grand-Lancy, Palettes',
       'Genève, Hôpital','Genève, Servette','Genève, Plainpalais','Genève, Jonction','Genève, Charmilles'];
@@ -346,7 +421,7 @@ function createMap(root, selectStop, short, selectQuay) {
 
   let bounds;
   function setRoutes(routes) {
-    const colors=new Map();
+    const colors=new Map(),network=[];
     links=[];
     for (const route of routes) {
       const paths=new Set();
@@ -359,8 +434,7 @@ function createMap(root, selectStop, short, selectQuay) {
         for (const id of pattern.links) paths.add(id);
       }
       for (const id of paths) {
-        const {path,source}=route.segments[id];
-        links.push({path,color:route.color,approx:source!==route.number});
+        network.push(route.segments[id]);
       }
     }
     for (const s of stations) {
@@ -368,22 +442,17 @@ function createMap(root, selectStop, short, selectQuay) {
       s.button.style.setProperty('--color',colors.get(s.name)||'var(--muted)');
       s.button.classList.toggle('extra',!s.main);
     }
-    // Le réseau complet dépasse la limite d'arguments de certains navigateurs.
-    bounds=[Infinity,-Infinity,Infinity,-Infinity];
-    for(const {path} of links) for(const [x,y] of path) {
-      bounds[0]=Math.min(bounds[0],x);
-      bounds[1]=Math.max(bounds[1],x);
-      bounds[2]=Math.min(bounds[2],y);
-      bounds[3]=Math.max(bounds[3],y);
-    }
+    bounds=extent(network);
     fit(routes.length>1);
   }
   function fit(overview=false) {
     if (!bounds) return;
-    const [left,right,top,bottom]=bounds;
+    const [left,right,top,bottom]=links.length?extent(links):bounds;
     const v=viewport();
     const initial=overview && mobile();
-    scale=Math.max(base,initial ? .115 : 0,Math.min((v.w-70)/(right-left),(v.h-90)/(bottom-top)));
+    if(links.length) autoCenter=false;
+    scale=clamp(Math.min((v.w-70)/Math.max(1,right-left),Math.max(55,v.h-74)/Math.max(1,bottom-top)),
+      Math.max(minScale(),initial ? .115 : 0),highlighted ? 1.2 : zoomLimit);
     center(initial?[0,2050]:[(left+right)/2,(top+bottom)/2]);
     draw();
   }
@@ -395,14 +464,14 @@ function createMap(root, selectStop, short, selectQuay) {
     canvas.height=Math.round(height*ratio);
     base=Math.max(.025,width/(last.x+size-first.x),height/(last.y+size-first.y));
     if(scale) {
-      scale=Math.max(base,scale);
+      scale=Math.max(minScale(),scale);
       if(preview) fitPreview();else draw();
     }
   }
   function zoom(factor,x,y,dx=0,dy=0) {
     autoCenter=false;
     follow=false;
-    const next=clamp(scale*factor,base,zoomLimit);
+    const next=clamp(scale*factor,minScale(),zoomLimit);
     cx+=(x-width/2)/scale-(x+dx-width/2)/next;
     cy+=(y-height/2)/scale-(y+dy-height/2)/next;
     scale=next;
@@ -471,8 +540,12 @@ function createMap(root, selectStop, short, selectQuay) {
       traffic=data;
       requestDraw();
     },
-    highlight(stop) {
+    highlight(stop,routes=[]) {
       highlighted=null;
+      const selection=stop && stationLinks(routes,stop.name);
+      links=selection?.links||[];
+      servingStops=selection?.stops;
+      if(!links.length) scale=Math.max(scale,base);
       selected=stop?.name||'';
       quayCode=null;
       quays=(stop?.quays||[]).map(q=>{
@@ -504,9 +577,13 @@ function createMap(root, selectStop, short, selectQuay) {
       vehicles=list;
       if(preview) return;
       const bus=key?list.find(b=>b.run.key===key):null;
-      const changed=bus?.run.key!==highlighted?.run.key || bus?.next!==highlighted?.next;
+      const changed=bus?.run.key!==highlighted?.run.key || bus?.next!==highlighted?.next ||
+        bus?.xy[0]!==highlighted?.xy[0] || bus?.xy[1]!==highlighted?.xy[1];
       highlighted=bus;
-      if(changed) requestDraw();
+      if(changed) {
+        links=bus?remainingLinks(bus):[];
+        requestDraw();
+      }
       placeVehicles();
     },
     locate(xy,explicit) {

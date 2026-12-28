@@ -16,6 +16,8 @@ body.live {padding:0;overflow:hidden}
 #map:active {cursor:grabbing}
 #map canvas {width:100%;height:100%;position:absolute;inset:0}
 .live #genevaTransitFlat .marker {transition:none;transform:translate(-50%,-33%);width:34px;height:38px;touch-action:none}
+.live #genevaTransitFlat .marker.muted {opacity:.16;z-index:2}
+.live #genevaTransitFlat .marker.muted:is(:hover,:focus-visible) {opacity:1}
 /* Les yeux et le sourire restent à l’intérieur du petit pare-brise. */
 .live #genevaTransitFlat .vehicle-body {border-radius:7px 7px 5px 5px}
 .live #genevaTransitFlat .vehicle-body::before {
@@ -166,3 +168,8 @@ body.live {padding:0;overflow:hidden}
 .live #genevaTransitFlat .quay-link::after {content:" ↗"}
 .live #genevaTransitFlat .quay-link[aria-pressed=true] {color:white;background:#00785f}
 .live #quayHint {margin:0 0 10px;color:var(--accent);font-weight:600}
+.live .segment .next-call {display:flex;align-items:baseline;justify-content:space-between;gap:10px}
+.live .segment .next-call b {font-variant-numeric:tabular-nums;white-space:nowrap;font-size:16px}
+.live .segment .last-call {font-weight:600;color:var(--ink)}
+.live .segment .confirmation {font-size:11px}
+.live .segment .arrival-label {margin-top:3px}

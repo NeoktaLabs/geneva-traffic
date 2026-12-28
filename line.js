@@ -151,7 +151,7 @@
     $('details').scrollTop=0;
     render();
     const bus=active.find(b=>b.run.key===key);
-    if(bus) map.focus(bus.xy,.16);
+    if(bus) map.fit();
   }
   function showBus(bus) {
     const {route,run,next,waiting}=bus;
@@ -159,30 +159,45 @@
     const names=i=>short(route.stops[run.pattern.ids[i]].name);
     const range=el('div',null,'segment');
     range.style.setProperty('--color',route.color);
-    range.append(el('small',waiting?'Arrêt estimé':'Tronçon estimé'),
-      el('strong',waiting?names(next-1):names(next-1)+' → '+names(next)));
+    const last=bus.live?.anchor??run.lastPassed;
+    const past=last>=0 && last<next && run.times[last][1]+run.shift<=minute;
+    if(past) {
+      const start=run.times[last][1]+run.shift;
+      const seconds=Math.round(start*60)%60;
+      const stamp=time(start)+(seconds?':'+String(seconds).padStart(2,'0'):'');
+      const probable=last===run.anchor && !bus.live?.tentative;
+      range.append(el('small',(probable?'Départ probable':'Départ estimé')+' · '+names(last)+' à '+stamp,'last-call'));
+    } else {
+      range.append(el('small',(waiting?'Arrêt estimé':'Tronçon estimé')+' · '+names(next-1),'last-call'));
+    }
+    if(run.changes) {
+      range.append(el('small','Passage non confirmé par les TPG','confirmation'));
+    }
+    if(past && last!==next-1) {
+      range.append(el('small',(waiting?'Arrêt estimé · ':'Depuis · ')+names(next-1)));
+    }
     if(bus.live) {
-      const {anchor,arrive,depart,d}=bus.live;
       const length=route.segments[run.pattern.links[next-1]].lengths.at(-1);
       const progress=el('div',null,'leg-progress');
-      progress.style.setProperty('--progress',Math.min(100,d/length*100)+'%');
-      const left=Math.ceil(((waiting?depart:arrive)+run.shift-minute)*60);
-      const eta=left<15?(waiting?'imminent':'imminente'):left<60?'dans moins de 1 min':'dans ≈ '+Math.round(left/60)+' min';
-      const start=run.times[anchor][1];
-      const seconds=Math.round(start*60)%60;
-      const stamp=time(start+run.shift)+(seconds?':'+String(seconds).padStart(2,'0'):'');
-      range.append(progress,el('b',(waiting?'Départ ':'Arrivée ')+eta),
-        el('small',(bus.live.tentative?'Départ estimé · ':'Départ probable · ')+names(anchor)+' à '+stamp));
+      progress.style.setProperty('--progress',Math.min(100,bus.live.d/length*100)+'%');
+      range.append(progress);
+    }
+    // La position et l'heure du prochain arrêt partagent la même simulation.
+    const arrival=bus.arrive+run.shift;
+    const left=Math.max(0,Math.ceil((arrival-minute)*60));
+    const eta=left<15?'imminente':left<60?'moins de 1 min':'environ '+Math.round(left/60)+' min';
+    const when=Math.round(arrival*6)*10;
+    const stamp=time(when/60)+(when%60?':'+String(when%60).padStart(2,'0'):'');
+    const call=el('div',null,'next-call');
+    call.append(el('strong',names(next)),el('b',(run.changes?'≈ ':'')+stamp));
+    range.append(el('small',(run.changes?'Arrivée probable':'Arrivée théorique')+' · '+eta,'arrival-label'),call);
+    if(bus.live) {
       const tags=[];
       if(bus.trafficAdjusted) tags.push('Trafic ralenti');
       else if(bus.profile.fluid) tags.push('Trafic fluide');
       if(bus.profile.reserved>=.1) tags.push((route.mode==='Tram'?'Site propre':'Voie bus')+' sur ≈ '+Math.round(bus.profile.reserved*100)+' %');
       if(bus.profile.recent) tags.push('5 courses récentes');
-      if(!tags.length) tags.push('Durée estimée du tronçon · '+bus.profile.duration+' s');
-      range.append(el('small',tags.join(' · ')));
-    } else if(run.lastPassed>=0 && run.lastPassed<next) {
-      const i=run.lastPassed;
-      range.append(el('small','Passage probable · '+names(i)+' à '+time(run.shift+run.times[i][1])));
+      if(tags.length) range.append(el('small',tags.join(' · ')));
     }
     if(!bus.live && bus.profile?.base) {
       const [seconds,count]=bus.profile.base;
@@ -264,7 +279,7 @@
     }
     $('note').textContent=loading?'Actualisation des départs…':fresh?
       (rows.length?'Départs actualisés à '+clock.now(boardAt).slice(11):'Aucun départ annoncé.') :
-      (rows.length?'Départs locaux · lignes 1, 5, 8, 10, 11, 22 et 25.':'Aucun départ local disponible. Les autres lignes nécessitent Internet.');
+      (rows.length?'Départs locaux · bus et trams de la carte.':'Aucun départ local disponible. Les autres lignes nécessitent Internet.');
   }
   function selectStop(stop) {
     $('search').blur();
@@ -289,7 +304,7 @@
     $('selection').append(actions,hint,guide);
     showBoard(stop);
     refreshBoard(stop);
-    map.highlight(stop);
+    map.highlight(stop,routes);
     if(!map.contains(stop.xy)) notice('Cet arrêt se trouve hors du plan détaillé.');
   }
   function marker(bus) {
