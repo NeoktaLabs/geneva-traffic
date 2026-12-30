@@ -614,7 +614,9 @@ test('Arrêt du 22 · le GTFS-RT donne les secondes et le tableau complémentair
   await page.goto('https://carte.test/?ligne=25');
   await page.fill('#search','Jardin Botanique');
   await page.press('#search','Enter');
-  await page.waitForSelector('#rows :text("Quai V")');
+  // Le quai V est aussi utilisé par d'autres lignes dans les horaires locaux.
+  const row=page.locator('#rows .board-row').filter({hasText:'+42 s'});
+  await row.getByText('Quai V',{exact:true}).waitFor();
   const text=await page.innerText('#rows');
   assert.match(text,/11:32/);
   assert.match(text,/\+42 s/);

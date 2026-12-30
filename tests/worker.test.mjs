@@ -2,7 +2,7 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {Response} from 'miniflare';
-import {localWorker,simulation} from '../scripts/local-worker.mjs';
+import {localWorker,simulation,simulatedNational} from '../scripts/local-worker.mjs';
 import WebSocket from 'ws';
 
 test('Worker local · déclenchement, stockage SQLite, cache et API en lecture seule',async t=>{
@@ -37,6 +37,18 @@ test('Worker local · déclenchement, stockage SQLite, cache et API en lecture s
   assert.equal(response.headers.get('cache-control'),'public, max-age=600');
   assert.equal((await mf.dispatchFetch(api,{method:'POST'})).status,405);
   assert.equal(calls.length,2);
+});
+
+test('Collecte sans visiteur · une tâche décalée de 20 s accepte le bulletin publié entre-temps',async t=>{
+  const {catalog,service,calls}=simulation();
+  const national=simulatedNational(catalog,service);
+  const mf=localWorker(national.service,catalog,false,{GTFS_RT_TOKEN:'jeton-local'});
+  t.after(()=>mf.dispose());
+  const worker=await mf.getWorker('local');
+  const result=await worker.scheduled({scheduledTime:Date.now()-20000,cron:'* * * * *'});
+  assert.equal(result.outcome,'ok');
+  assert.equal(national.calls.length,1);
+  assert.ok(!calls.some(c=>c.startsWith('/v1/trip')));
 });
 
 test('Worker local · les lots fluides décalés arrivent avec leur propre heure de mesure',{timeout:10000},async t=>{

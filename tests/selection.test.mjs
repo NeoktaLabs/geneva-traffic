@@ -13,6 +13,38 @@ for(const r of routes) {
 }
 const pommier='Grand-Saconnex, Le Pommier';
 
+test('Catalogue complet · versions, identifiants uniques, géométrie et chronologie des courses',()=>{
+  const ids=new Set();
+  const html=readFileSync('dist/index.html','utf8');
+  const embedded=[...html.matchAll(/src="data\/line(\d+)\.js"/g)].map(m=>m[1]);
+  assert.deepEqual(embedded,routes.map(r=>r.number));
+  for(const route of routes) {
+    assert.equal(route.version,routes[0].version);
+    assert.equal(route.start,routes[0].start);
+    assert.equal(route.end,routes[0].end);
+    for(const p of route.patterns) {
+      assert.equal(p.links.length,p.ids.length-1);
+      for(const id of p.ids) assert.ok(route.stops[id]?.name,id);
+      for(const id of p.links) {
+        const {path,lengths}=route.segments[id];
+        assert.equal(path.length,lengths.length);
+        assert.ok(Number.isFinite(lengths.at(-1)) && lengths.at(-1)>0);
+      }
+    }
+    for(const [id,trip] of Object.entries(route.trips)) {
+      assert.ok(!ids.has(id),id);
+      ids.add(id);
+      assert.ok(route.calendars[trip.service],id);
+      assert.equal(trip.times.length,route.patterns[trip.pattern].ids.length,id);
+      let previous=-Infinity;
+      for(const [a,d] of trip.times) {
+        assert.ok(Number.isFinite(a) && Number.isFinite(d) && previous<=a && a<=d,id);
+        previous=d;
+      }
+    }
+  }
+});
+
 test('Le Pommier · raccords continus aux deux quais de la 5 et de la 8',()=>{
   for(const number of ['5','8']) {
     const route=routes.find(r=>r.number===number);

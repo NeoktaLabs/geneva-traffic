@@ -97,7 +97,8 @@ export class TravelTimes extends DurableObject {
       })();
     }
     try {await this.waking} catch(error) {this.waking=null;throw error}
-    this.initial??=JSON.stringify({version:this.version,watchTrips:true,at:this.live.at,trips:this.live.trips,
+    this.initial??=JSON.stringify({version:this.version,watchTrips:true,snapshot:true,
+      editionMismatch:this.live.national?.status==='edition',at:this.live.at,trips:this.live.trips,
       traffic:this.live.traffic,model:this.live.model});
     send(server,this.initial);
     this.sendArchives([server]);
@@ -144,11 +145,12 @@ export class TravelTimes extends DurableObject {
     const publishReady=({changed,boards})=>{
       live.at=now;
       this.initial=null;
-      broadcast(this.ctx.getWebSockets(),{version:this.version,at:now,trips:changed},boards);
+      broadcast(this.ctx.getWebSockets(),{version:this.version,at:now,trips:changed,
+        editionMismatch:live.national?.status==='edition'},boards);
     };
     const {changed,boards}=await collect(this.lines,this.stations,subscriptions,live,now,fetch,publishReady,this.env.GTFS_RT_TOKEN);
     if(live.retryAt>now && live.retryAt!==limit) await storage.put('retryAt',live.retryAt);
-    const frame={version:this.version,at:now,trips:changed};
+    const frame={version:this.version,at:now,trips:changed,editionMismatch:live.national?.status==='edition'};
     const road=await storage.get('road');
     if(road && (road.at??road.timestamp)!==(live.traffic?.at??live.traffic?.timestamp) && now-road.timestamp<300000) {
       frame.traffic=live.traffic=road;
@@ -214,6 +216,11 @@ export class TravelTimes extends DurableObject {
     meta.version=this.version;
     await storage.put('meta',meta);
     if(this.env.GTFS_RT_TOKEN) {
+      // La minute planifiée sert à dédupliquer la tâche. Pour contrôler le
+      // bulletin reçu après la collecte routière, utiliser l'heure effective
+      // du cycle courant. Une relecture historique conserve sa date.
+      const actual=Date.now();
+      if(actual>now && actual-now<60000) now=actual;
       if(!this.ctx.getWebSockets().length) {
         this.background=this.backgroundFeed(now);
         try {await this.background} finally {this.background=null}

@@ -64,7 +64,7 @@
     const value=Math.round(n);
     return value===0?'Prévu':(value>0?'+':'−')+Math.abs(value)+' min';
   }
-  const panel=createTripPanel({$,el,map,short,color,quayAt,notice,
+  const panel=createTripPanel({$,el,map,clock,short,color,quayAt,notice,
     locate:()=>locate(false),
     returnStop:step=>{selectStop(step.from);chooseQuay(step.platform,step.number?step:null)}
   });
@@ -206,8 +206,7 @@
     const past=last>=0 && last<next && run.times[last][1]+run.shift<=minute;
     if(past) {
       const start=run.times[last][1]+run.shift;
-      const seconds=Math.round(start*60)%60;
-      const stamp=time(start)+(seconds?':'+String(seconds).padStart(2,'0'):'');
+      const stamp=clock.stamp(start);
       range.append(el('small','Dernier départ probable · '+names(last)+' à '+stamp,'last-call'));
     } else {
       range.append(el('small',(waiting?'Arrêt estimé':'Tronçon estimé')+' · '+names(next-1),'last-call'));
@@ -269,7 +268,7 @@
       const stop=route.stops[run.pattern.ids[i]],field=i<next?1:0;
       row((field?'Départ · ':'')+short(stop.name),time(run.times[i][field]+run.shift),
         run.changes?.[i][field],run.platforms?.[i]||stop.platform,null,
-        {stop:stations.get(stop.name),mode:route.mode||'Bus',number:route.number,destination:run.headsign,key:run.key});
+        {stop:stations.get(stop.name),index:i,plannedMinute:route.trips[run.id].times[i][1],mode:route.mode||'Bus',number:route.number,destination:run.headsign,key:run.key});
     }
     const adjusted=run.changes?.[next-1][1] || run.changes?.[next][0];
     $('note').textContent=bus.prior?'Départ estimé selon les archives. Les heures du tableau restent théoriques.':bus.live?
@@ -299,12 +298,12 @@
   }
   function showBoard(stop) {
     const current=Date.now();
-    const local=routes.flatMap(r=>r.schedule.departures(r.runs,stop.name,minute)
+    const fresh=online() && board && current-boardAt<90000;
+    const local=fresh?[]:routes.flatMap(r=>r.schedule.departures(r.runs,stop.name,minute)
       .filter(d=>!d.run.cancelled).slice(0,6).map(d=>({
-        mode:r.mode||'Bus',number:r.number,key:d.run.key,destination:d.run.headsign,platform:d.run.platforms?.[d.index]||d.stop.platform,
+        mode:r.mode||'Bus',number:r.number,key:d.run.key,index:d.index,plannedMinute:r.trips[d.run.id].times[d.index][1],destination:d.run.headsign,platform:d.run.platforms?.[d.index]||d.stop.platform,
         at:current+(d.at-minute)*60000,delay:d.run.changes?.[d.index][1]
       }))).sort((a,b)=>a.at-b.at);
-    const fresh=online() && board && current-boardAt<90000;
     const rows=fresh?board.filter(d=>d.at>=current-30000):local;
     const departures=rows.slice(0,18).map(d=>{
       const key=d.key || (d.trip?.id && d.trip.date ? d.trip.id+'/'+d.trip.date : null);
@@ -312,7 +311,9 @@
       if(key && (!platform || !d.delay)) {
         const r=routes.find(r=>r.number===d.number);
         const run=r?.runs.find(run=>run.key===key);
-        const index=run?.pattern.ids.findIndex(id=>r.stops[id].name===stop.name);
+        const index=run && (d.index??run.pattern.ids.findIndex((id,i)=>r.stops[id].name===stop.name &&
+          (!Number.isFinite(d.planned) || r.trips[run.id].times[i][1]===
+            clock.serviceMinute(d.planned,run.serviceDate))));
         if(index>=0 && !platform) platform=run.platforms?.[index] || r.stops[run.pattern.ids[index]].platform;
         if(index===0 && !run.changes?.[0]?.[1] && !d.delay && (!fresh || d.operator==='TPG')) {
           const prior=originHistory(r,run,archive);
@@ -321,13 +322,13 @@
       }
       return {...d,key,platform,usual,when:journeys.hhmm(d.at)};
     });
-    const signature=JSON.stringify(departures.map(d=>[d.number,d.key,d.destination,d.when,d.delay,d.platform,d.usual]));
+    const signature=JSON.stringify(departures.map(d=>[d.number,d.key,d.index,d.planned,d.destination,d.when,d.delay,d.platform,d.usual]));
     if(choice.signature!==signature) {
       choice.signature=signature;
       $('rows').replaceChildren();
       for(const d of departures) row(short(d.destination),d.when,d.delay,d.platform,d.number,d);
       const selected=choice.departure;
-      const revised=fresh && selected?.key && departures.find(d=>d.key===selected.key);
+      const revised=fresh && selected?.key && departures.find(d=>clock.sameDeparture(selected,d));
       if(revised && String(revised.platform||'').trim()!==(choice.quay||'')) {
         chooseQuay(revised.platform,revised);
         notice('Changement de quai · '+(revised.platform||'à vérifier sur place'));
@@ -358,8 +359,8 @@
     const guide=el('button',null,'walk-action');
     guide.id='guideHere';guide.hidden=true;
     $('selection').append(actions,hint,guide);
-    showBoard(stop);
     refreshBoard(stop);
+    showBoard(stop);
     map.highlight(stop,routes);
     if(!map.contains(stop.xy)) notice('Cet arrêt se trouve hors du plan détaillé.');
   }
@@ -400,6 +401,7 @@
     const roads=roadsEnabled?(live?live.traffic:traffic.current()):null;
     const model=online() && live?.model && live.model.slot===travelSlot(date,minute)?live.model:null;
     const sharedLive=enabled && live?.available;
+    if(filter && !sharedLive) for(const r of routes) if(r!==filter) r.runs=r.planned;
     const fallback=enabled && live && !sharedLive;
     // Quand le direct se coupe, ne pas laisser une simulation horaire
     // reprendre le même pictogramme au-delà du dernier repère.
@@ -467,10 +469,13 @@
       $('feedLabel').textContent='Direct interrompu';
       $('coverage').textContent='Positions masquées en attendant les prévisions. Les horaires restent disponibles aux arrêts.';
     }
+    if(online() && live?.editionMismatch) $('coverage').textContent+=' Les horaires de la carte et le flux national sont de versions différentes. Le suivi est limité.';
+    else if(sharedLive && covered) $('coverage').textContent+=' Source GTFS-RT pour '+active.filter(v=>v.run.source==='gtfs-rt').length+' sur '+covered+'.';
     $('positionLabel').textContent=interrupted?' · Horaires théoriques aux arrêts':fallback && live.connecting?' · Connexion…':
       fallback || !enabled?' · Horaires théoriques':' · Positions estimées';
     if(date<clock.start || date>clock.end) $('count').textContent='Horaires à renouveler';
-    for(const [key,b] of markers) if(!active.some(v=>v.run.key===key)) {b.remove();markers.delete(key)}
+    const visibleKeys=new Set(active.map(v=>v.run.key));
+    for(const [key,b] of markers) if(!visibleKeys.has(key)) {b.remove();markers.delete(key)}
     for(const bus of active) {
       const {run,route,next,bearing}=bus;
       const b=markers.get(run.key)||marker(bus);
@@ -615,6 +620,14 @@
     }
     if(token!==tripToken) return;
     if(!options?.length) {
+      // Une ligne masquée peut conserver les retards du dernier affichage.
+      // Recalculer ses départs à la demande, annulations comprises.
+      if(filter && stream) {
+        const now=Date.now();
+        const live=stream.tick(online(),panel.watch||choice?.stop?.id||(choice?.key?'@'+choice.key:''));
+        for(const r of routes) if(r!==filter) r.runs=live.available?
+          r.planned.map(run=>r.shared(run,live.trips.get(run.key),minute,now)):r.planned;
+      }
       options=journeys.direct(routes,from,to,minute);
       local=true;
     }

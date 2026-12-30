@@ -1,5 +1,5 @@
 // Résultats, détail sur la carte et guidage vers le repère de départ.
-function createTripPanel({$,el,map,short,color,quayAt,notice,locate,returnStop}) {
+function createTripPanel({$,el,map,clock,short,color,quayAt,notice,locate,returnStop}) {
   const pane=$('preview'),body=$('itinerary'),walk=createWalking();
   let option=null,guide=null,position=null,accuracy=Infinity,geoError='',generation=0;
   let scroll=0,fromStop=false,lastPoint=null,proposals=null;
@@ -236,7 +236,7 @@ function createTripPanel({$,el,map,short,color,quayAt,notice,locate,returnStop})
     },
     revise(info) {
       const step=monitored();
-      const row=step?.key && info?.rows.find(d=>d.trip?.id+'/'+d.trip?.date===step.key);
+      const row=info?.rows.find(d=>clock.sameDeparture(step,d));
       if(!row?.platform || row.platform===step.platform) return;
       step.platform=row.platform;
       if(guide) startGuide(step,fromStop);else preview();

@@ -3,7 +3,8 @@
 function createLiveStream(version,onUpdate) {
   const trips=new Map(),boards=new Map();
   let socket=null,started=0,retryAt=0,failures=0,received=0,lastData=0;
-  let archive=null;
+  let archive=null,editionMismatch=false;
+  const fresh=(stamp,now)=>Number.isFinite(stamp) && stamp<=now+30000 && now-stamp<90000;
   let watched='',traffic=null,model=null,lastFrame=0;
   let watchTrips=false,queued=false;
   function redraw() {
@@ -38,7 +39,8 @@ function createLiveStream(version,onUpdate) {
       try {
         const frame=JSON.parse(event.data);
         if(frame.board) {
-          if(frame.id===watched && frame.board.at<=at+30000 && at-frame.board.at<90000) {
+          if(frame.id===watched && Array.isArray(frame.board.rows) && fresh(frame.board.at,at) &&
+             frame.board.at>=(boards.get(frame.id)?.at??0)) {
             boards.set(frame.id,frame.board);
             redraw();
           }
@@ -55,35 +57,49 @@ function createLiveStream(version,onUpdate) {
             (!archive || frame.archive.dates.at(-1)>=archive.dates.at(-1))) archive=frame.archive;
           return;
         }
-        if(!frame.at || frame.at<lastFrame || frame.at>at+30000 || at-frame.at>=90000) return;
+        if(!fresh(frame.at,at) || frame.at<lastFrame || !frame.trips) return;
+        editionMismatch=frame.editionMismatch===true;
+        // À la reconnexion le premier état complet remplace les courses
+        // disparues pendant la coupure. Les envois suivants sont partiels.
+        if(frame.snapshot) {
+          for(const key of trips.keys()) if(!Object.hasOwn(frame.trips,key)) trips.delete(key);
+          boards.clear();
+        }
         lastFrame=frame.at;
         received=at;
         if(at-started>=30000) failures=0;
         for(const [key,packet] of Object.entries(frame.trips)) {
-          if(!packet) {trips.delete(key);continue}
+          if(packet===null) {trips.delete(key);continue}
+          if(!fresh(packet.at,at)) continue;
+          const old=trips.get(key);
+          if(old?.at>packet.at && !(packet.cancelled && packet.source==='gtfs-rt' && old.source!=='gtfs-rt')) continue;
           trips.set(key,packet);
           lastData=Math.max(lastData,packet.at);
         }
         if(frame.traffic) traffic=trafficSnapshot(frame.traffic);
         if(frame.model) model=frame.model;
-        if(frame.traffic || frame.model || Object.keys(frame.trips).length) redraw();
+        if(frame.snapshot || frame.traffic || frame.model || Object.keys(frame.trips).length) redraw();
       } catch {failed(ws)}
     };
   }
   function tick(enabled,id) {
     const now=Date.now();
     if(!enabled) {
+      failures=retryAt=0;
+      trips.clear();
+      boards.clear();
+      editionMismatch=false;
       if(socket) {const previous=socket;socket=null;previous.close()}
     } else if(!socket && now>=retryAt && !document.hidden) open(now);
     else if(socket && now-Math.max(started,received)>60000) failed(socket);
     if(watched!==id) {watched=id;subscribe()}
     for(const map of [trips,boards]) for(const [key,item] of map) {
-      if(now-item.at>=90000) map.delete(key);
+      if(!fresh(item.at,now)) map.delete(key);
     }
     if(traffic) traffic=traffic.fresh(now);
     if(model && (model.version!==version || now-model.at>=1200000)) model=null;
-    return {trips,archive,board:boards.get(id),traffic,model,lastData,
-      available:lastData>0 && now-lastData<90000 && now>=lastData-30000,
+    return {trips,archive,board:boards.get(id),traffic,model,lastData,editionMismatch,
+      available:enabled && trips.size>0,
       connecting:!!socket && now-started<15000 && !lastData};
   }
   return {tick};

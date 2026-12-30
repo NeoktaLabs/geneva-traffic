@@ -98,6 +98,27 @@ test('HTTP 429 et annulation · pauses indépendantes, repli et retour au direct
   assert.equal(state.trips[run.key].source,'gtfs-rt');
 });
 
+test('Une publication incomplète ne remplace pas une prévision suisse récente par le secours',async()=>{
+  const {run}=jobs[0],state=freshState(version);
+  let legacy=0;
+  const sample=(at,items)=>collect(lines,stations,new Set(['@'+run.key]),state,at,async url=>{
+    if(new URL(url).hostname==='api.opentransportdata.swiss')
+      return new Response(bulletin(at/1000-8,version,items));
+    if(new URL(url).searchParams.get('id')===run.id) legacy++;
+    return new Response(null,{status:503});
+  },null,'exemple');
+  await sample(now,trips);
+  await sample(now+31000,trips.slice(1));
+  assert.equal(legacy,0);
+  assert.equal(state.trips[run.key].at,pub*1000);
+  await sample(now+62000,trips.slice(1));
+  assert.equal(legacy,1);
+  state.trips[run.key]={at:now+92000,changes:[]};
+  await sample(now+93000,[{...trips[0],relation:3,stops:[]}]);
+  assert.equal(state.trips[run.key].cancelled,true);
+  assert.equal(state.trips[run.key].source,'gtfs-rt');
+});
+
 test('Évaluation · même course et arrêt, avant le passage, REAL uniquement, doublons exclus',()=>{
   const date='2026-12-29',origin=dayStart('20261229');
   const row='29.12.2026;85:881:1;85:881;TPG;TPG;Bus;85:881:1;1;;B;false;false;8592843;Jardin Botanique;29.12.2026 04:37;29.12.2026 04:38:19;REAL;29.12.2026 04:37;29.12.2026 04:38:19;REAL;false;ch:1:sloid:92843';

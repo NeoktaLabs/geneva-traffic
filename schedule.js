@@ -9,10 +9,25 @@ function createSchedule(route) {
     const parts=Object.fromEntries(local.formatToParts(instant).map(p=>[p.type,p.value]));
     return parts.year+'-'+parts.month+'-'+parts.day+'T'+parts.hour+':'+parts.minute+':'+parts.second;
   }
+  const serviceMinute=(instant,day)=>(Date.parse(now(new Date(instant))+'Z')-Date.parse(day))/60000;
+  function sameDeparture(step,row) {
+    const key=row.key || (row.trip && row.trip.id+'/'+row.trip.date);
+    if(!step?.key || step.key!==key) return false;
+    if(step.index!=null && row.index!=null) return step.index===row.index;
+    if(Number.isFinite(step.planned) && Number.isFinite(row.planned)) return step.planned===row.planned;
+    if(Number.isFinite(step.plannedMinute) && Number.isFinite(row.planned))
+      return step.plannedMinute===serviceMinute(row.planned,key.slice(-10));
+    return true;
+  }
   const time = value => {
     const m = (Math.floor(value+1e-8)%1440+1440)%1440;
     return [Math.floor(m/60),m%60].map(n=>String(n).padStart(2,'0')).join(':');
   };
+  function stamp(value) {
+    const total=Math.round(value*60);
+    const seconds=(total%60+60)%60;
+    return time(total/60)+(seconds?':'+String(seconds).padStart(2,'0'):'');
+  }
   const short = name => name==='Genève-Aéroport, Terminal' ? 'Aéroport' :
     name==='Genève-Sécheron, gare'?'Sécheron, gare':
     name==='Genève-Eaux-Vives, gare'?'Eaux-Vives, gare':
@@ -118,15 +133,30 @@ function createSchedule(route) {
     const bearing=Math.atan2(path[to][1]-path[from][1],path[to][0]-path[from][0]);
     return {run,next,xy,pathIndex:i,arrive,prior:origin?.prior,bearing,typical,profile,live,waiting:m<depart,trafficAdjusted};
   }
+  // Un même parcours peut desservir deux fois la même station, parfois
+  // sur deux quais différents. Réutiliser les indices entre les courses.
+  const visits=new WeakMap();
   function departures(runs,name,minute) {
     const result = [];
     for (const run of runs) {
-      const i = run.pattern.ids.findIndex(id=>stops[id].name===name);
-      if (i<0 || i===run.times.length-1 || !run.times[i][2]) continue;
-      const at = run.times[i][1]+run.shift;
-      if (at>=minute && at<2880) result.push({at,run,index:i,stop:stops[run.pattern.ids[i]]});
+      if(run.cancelled || run.finish<minute) continue;
+      let byName=visits.get(run.pattern);
+      if(!byName) {
+        byName=new Map();
+        for(const [i,id] of run.pattern.ids.entries()) {
+          const label=stops[id].name;
+          if(!byName.has(label)) byName.set(label,[]);
+          byName.get(label).push(i);
+        }
+        visits.set(run.pattern,byName);
+      }
+      for(const i of byName.get(name)||[]) {
+        if(i===run.times.length-1 || !run.times[i][2]) continue;
+        const at=run.times[i][1]+run.shift;
+        if(at>=minute && at<2880) result.push({at,run,index:i,stop:stops[run.pattern.ids[i]]});
+      }
     }
     return result.sort((a,b)=>a.at-b.at);
   }
-  return {start,end,now,time,short,main,day,locate,departures};
+  return {start,end,now,serviceMinute,sameDeparture,time,stamp,short,main,day,locate,departures};
 }

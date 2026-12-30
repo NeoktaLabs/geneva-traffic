@@ -30,6 +30,7 @@ function createJourneys(stations,clock,request=fetch) {
     const promise=request(url,{credentials:'omit',referrerPolicy:'no-referrer',cache:'no-store',signal:AbortSignal.timeout(10000)})
       .then(r=>{if(!r.ok) throw Error('HTTP '+r.status);return r.json()});
     cache.set(url,{time:Date.now(),promise});
+    promise.catch(()=>{if(cache.get(url)?.promise===promise) cache.delete(url)});
     for(const [k,v] of cache) if(Date.now()-v.time>90000) cache.delete(k);
     return promise;
   }
@@ -64,6 +65,16 @@ function createJourneys(stations,clock,request=fetch) {
   }
   const platform=s=>String(s?.prognosis?.platform||s?.platform||'').trim();
   const keyOf=j=>j?.trip?.id && j.trip.date ? j.trip.id+'/'+j.trip.date : null;
+  function visit(route,trip,pattern,name,after,field,planned,day) {
+    if(!pattern) return -1;
+    const indices=[];
+    for(const [i,id] of pattern.ids.entries())
+      if(i>after && route.stops[id].name===name) indices.push(i);
+    if(indices.length<2) return indices[0]??-1;
+    if(!Number.isFinite(planned) || !day) return -1;
+    const minute=clock.serviceMinute(planned,day);
+    return indices.find(i=>trip.times[i][field]===minute)??-1;
+  }
   function trace(route,pattern,a,b) {
     return pattern.links.slice(a,b).map(i=>{
       const {path,source}=route.segments[i];
@@ -83,8 +94,8 @@ function createJourneys(stations,clock,request=fetch) {
         const origin=stationOf(section.departure,previous,grid);
         const dest=stationOf(section.arrival,to,grid);
         previous=dest;
-        const depart=timing(section.departure,'departure').at;
-        const arrive=timing(section.arrival,'arrival').at;
+        const departure=timing(section.departure,'departure'),arrival=timing(section.arrival,'arrival');
+        const depart=departure.at,arrive=arrival.at;
         const stopTime=Number.isFinite(depart)?depart:i===0?start:null;
         const step={from:origin,to:dest,at:stopTime,start:stopTime?hhmm(stopTime):'',
           end:Number.isFinite(arrive)?hhmm(arrive):i===c.sections.length-1?hhmm(end):'',
@@ -97,8 +108,8 @@ function createJourneys(stations,clock,request=fetch) {
         const route=routes.find(r=>r.number===number && r.trips[j.trip?.id]);
         const trip=route?.trips[j.trip.id];
         const pattern=trip && route.patterns[trip.pattern];
-        const a=pattern?.ids.findIndex(id=>route.stops[id].name===origin.name);
-        const b=pattern?.ids.findIndex((id,k)=>k>a && route.stops[id].name===dest.name);
+        const a=visit(route,trip,pattern,origin.name,-1,1,departure.planned,j.trip?.date);
+        const b=visit(route,trip,pattern,dest.name,a,0,arrival.planned,j.trip?.date);
         if(a>=0 && b>a) {
           step.segments=trace(route,pattern,a,b);
           step.platform||=route.stops[pattern.ids[a]].platform;
@@ -108,7 +119,7 @@ function createJourneys(stations,clock,request=fetch) {
           step.stops=(j.passList||[]).map(p=>stationOf(p,null,grid))
             .filter(s=>s?.xy && s.name!==origin.name && s.name!==dest.name).map(s=>s.xy);
         }
-        return {...step,mode,number,destination,key:keyOf(j)};
+        return {...step,mode,number,destination,key:keyOf(j),planned:departure.planned};
       });
       result.push({start:hhmm(start),end:hhmm(end),minutes:Math.ceil((end-start)/60000),steps,from,to});
     }
@@ -126,6 +137,7 @@ function createJourneys(stations,clock,request=fetch) {
         const quai=i=>run.platforms?.[i]||route.stops[run.pattern.ids[i]].platform;
         const step={from,to,mode:route.mode||'Bus',number:route.number,destination:run.headsign,key:run.key,
           start:clock.time(at),end:clock.time(end),at:Date.now()+(at-minute)*60000,
+          index,plannedMinute:route.trips?.[run.id]?.times[index][1],
           platform:quai(index),arrival:quai(dest),segments:trace(route,run.pattern,index,dest),
           stops:run.pattern.ids.slice(index+1,dest).map(id=>route.stops[id].xy)};
         results.push({from,to,at,start:step.start,end:step.end,minutes:Math.ceil(end-at),steps:[step]});

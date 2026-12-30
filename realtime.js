@@ -77,7 +77,7 @@ function mergeNationalBoard(routes,live,name,now) {
       if(at<now) continue;
       const planned=midnight+t.times[i][1]*60000;
       const match=legacy.find(d=>d.operator==='TPG' && d.trip?.id===id && d.trip.date===date && d.planned===planned);
-      rows.push({key,trip:{id,date},number:route.number,operator:'TPG',mode:route.mode||'Bus',
+      rows.push({key,index:i,trip:{id,date},number:route.number,operator:'TPG',mode:route.mode||'Bus',
         destination:t.headsign,at,planned,delay:(at-planned)/60000,source:p.source,
         platform:match?.platform||p.quays?.[i]||stop.platform});
     }
@@ -98,7 +98,7 @@ function createRealtime(route,schedule,sharedPool) {
   function minuteOf(value, date) {
     const instant = Date.parse(value.replace(/([+-]\d\d)(\d\d)$/,'$1:$2'));
     if (!Number.isFinite(instant)) throw Error('Heure invalide');
-    return (Date.parse(schedule.now(new Date(instant))+'Z')-Date.parse(date))/60000;
+    return schedule.serviceMinute(instant,date);
   }
 
   function decode(run, data) {

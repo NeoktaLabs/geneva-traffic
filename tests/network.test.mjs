@@ -36,6 +36,35 @@ for(const route of routes) {
   });
 }
 
+test('Ligne 8 · deux départs à Rasses après minuit, avec leurs quais et tracés respectifs',()=>{
+  const route=routes.find(r=>r.number==='8'),schedule=createSchedule(route);
+  const run=schedule.day('2026-12-20',null).find(r=>r.key==='.ojp-92-8-I.1.TA.17.j27/2026-12-19');
+  const from={name:'Veyrier, Rasses'},to={name:'Veyrier, village'};
+  const visits=schedule.departures([run],from.name,208);
+  assert.equal(visits.map(d=>d.at+' '+d.stop.platform).join(),'208 I,210 J');
+  const journeys=createJourneys([],clock,()=>assert.fail());
+  const [journey]=journeys.direct([{...route,schedule,runs:[run]}],from,to,209);
+  const step=journey.steps[0];
+  assert.equal(step.platform,'J');
+  assert.equal(step.start,'03:30');
+  assert.equal(step.segments.length,3);
+  const trip={id:run.id,date:run.serviceDate};
+  const planned=Date.parse('2026-12-20T03:30:00+01:00');
+  assert.ok(clock.sameDeparture(step,{trip,planned}));
+  assert.ok(!clock.sameDeparture(step,{trip,planned:planned-120000}));
+  assert.equal(schedule.departures([{...run,cancelled:true}],from.name,208).length,0);
+});
+
+test('Départs · une panne passagère ne bloque pas une nouvelle consultation',async()=>{
+  let calls=0;
+  const station=geneva.stations[0];
+  const journeys=createJourneys([],clock,async()=>++calls===1?{ok:false,status:503}:
+    {ok:true,json:async()=>({station,stationboard:[]})});
+  await assert.rejects(journeys.board(station),/503/);
+  assert.equal((await journeys.board(station)).length,0);
+  assert.equal(calls,2);
+});
+
 test('Tous les arrêts sont couverts par le plan et accessibles par leur nom',()=>{
   const {stations,region,grid}=geneva;
   const journeys=createJourneys(stations,clock,()=>assert.fail('Requête inattendue'));

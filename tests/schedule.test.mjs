@@ -7,6 +7,12 @@ const code = ['data/line10.js','schedule.js'].map(f=>readFileSync(f,'utf8')).joi
 const {line10,schedule} = runInNewContext(code+'\n;({line10,schedule:createSchedule(line10)})');
 const {trips,stops,patterns,segments} = line10;
 
+test('Dernier passage de la veille · secondes positives après minuit',()=>{
+  assert.equal(schedule.stamp(-.3),'23:59:42');
+  assert.equal(schedule.stamp(1440),'00:00');
+  assert.equal(schedule.stamp(1439.999),'00:00');
+});
+
 test('Extrait TPG 10, version et séquences de référence',()=>{
   assert.equal(line10.version,'20261219');
   assert.equal(line10.routes.join(),'92-10-H-j27-1');

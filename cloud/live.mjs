@@ -224,7 +224,7 @@ export async function collect(lines,stations,subscriptions,state,now,request=fet
        !subscriptions.has('@'+run.key)) return false;
     if(direct?.has(run.key)) return false;
     const old=state.trips[run.key];
-    return old?.source!=='gtfs-rt' || (!old.cancelled && (direct || now-old.at>=60000));
+    return old?.source!=='gtfs-rt' || (!old.cancelled && now-old.at>=60000);
   });
   const jobs=[];
   let received=direct?[...direct.values()]:[];
@@ -274,7 +274,10 @@ export async function collect(lines,stations,subscriptions,state,now,request=fet
       const key=run.key;
       const checked=reported??(planNow.minutes-run.shift+new Date(now).getUTCSeconds()/60);
       const old=state.trips[key];
-      if(old?.at>=at || (!update && old?.source==='gtfs-rt')) continue;
+      // Le secours est daté à la réception. Il ne prime jamais sur une
+      // annulation explicite du bulletin national encore valide.
+      const cancellation=update?.source==='gtfs-rt' && update.cancelled && old?.source!=='gtfs-rt';
+      if((old?.at>=at && !cancellation) || (!update && old?.source==='gtfs-rt')) continue;
       const packet=pack(line,run,update,old,at,checked,state.boards[origin?.id]);
       if(packet?.changes) recentTimes(line,run,update,old?.source===packet.source?old:null,packet,at);
       else if(packet?.cancelled && line.paces) {
