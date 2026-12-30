@@ -1,0 +1,86 @@
+const $=id=>document.getElementById(id);
+const label=d=>d.split('-').reverse().join('.');
+const pct=(v,n)=>n?Math.round(v*100/n)+' %':'—';
+const sec=v=>v==null?'—':String(v).replace('.',',')+' s';
+const coverage=g=>g.tracked?g.missing+' / '+g.tracked:'—';
+const node=(tag,value='')=>Object.assign(document.createElement(tag),{textContent:value});
+let data;
+function render() {
+  const n=$('line').value,date=$('day').value;
+  const day=data.days.find(d=>d.date===date);
+  const g=day.lines[n];
+  $('stats').replaceChildren();
+  for(const fields of [
+    ['Écart médian',sec(g.median),g.count+' arrivées comparées'],
+    ['Moins de 30 s',pct(g.under,g.count),g.large+' écarts au-delà de 3 min'],
+    ['Départs anticipés',pct(g.early,g.count),g.early+' estimations en avance'],
+    ['Courses absentes',coverage(g),'sur les courses observables']
+  ]) {
+    const card=node('article',fields[0]);
+    card.append(node('strong',fields[1]),node('span',fields[2]));
+    $('stats').append(card);
+  }
+  const values=new Map(data.days.map(d=>[d.date,d.lines[n].median]));
+  const max=Math.max(1,...values.values());
+  const iso=offset=>new Date(Date.parse(data.today)-offset*86400000).toISOString().slice(0,10);
+  $('chart').replaceChildren();
+  $('period').textContent='Ligne '+n+' · '+label(iso(30))+' au '+label(iso(1));
+  const current=label(date)+' · '+sec(g.median);
+  $('reading').textContent=current;
+  for(let i=30;i>=1;i--) {
+    const d=iso(i),v=values.get(d);
+    const bar=node('button');
+    bar.title=label(d)+' · '+sec(v);
+    bar.setAttribute('aria-label',bar.title);
+    bar.disabled=v==null;
+    bar.style.height=v==null?'5px':Math.max(6,100*v/max)+'%';
+    bar.setAttribute('aria-pressed',String(d===date));
+    bar.onmouseenter=bar.onfocus=()=>{$('reading').textContent=bar.title};
+    bar.onmouseleave=bar.onblur=()=>{$('reading').textContent=current};
+    bar.onclick=()=>{$('day').value=d;render()};
+    $('chart').append(bar);
+  }
+  $('worst').replaceChildren();
+  if(!g.worst.length) $('worst').append(node('p','Pas encore assez de comparaisons.'));
+  for(const [name,count,error] of g.worst) {
+    const row=node('div',name);
+    row.className='row';
+    row.append(node('b',sec(error)+' · '+count+' arrivées'));
+    $('worst').append(row);
+  }
+  const table=document.querySelector('tbody');
+  table.replaceChildren();
+  for(const number of data.numbers) {
+    const r=day.lines[number],tr=node('tr'),cell=node('td'),button=node('button',number);
+    button.setAttribute('aria-pressed',String(number===n));
+    button.onclick=()=>{$('line').value=number;render();$('line').focus()};
+    cell.append(button);
+    tr.append(cell);
+    for(const v of [r.count,sec(r.median),pct(r.under,r.count),pct(r.early,r.count),coverage(r)]) tr.append(node('td',v));
+    table.append(tr);
+  }
+}
+$('day').onchange=$('line').onchange=render;
+$('logout').onclick=()=>location.reload();
+$('login').onsubmit=async e=>{
+  e.preventDefault();
+  const token=$('token').value;
+  $('token').value='';
+  $('status').textContent='Lecture du bilan…';
+  try {
+    const res=await fetch('/api/precision',{cache:'no-store',redirect:'error',headers:{Authorization:'Bearer '+token}});
+    if(!res.ok) {
+      $('status').textContent=res.status===403?'Clé refusée.':'Bilan indisponible. Vérifiez la configuration du Worker.';
+      return;
+    }
+    data=await res.json();
+    $('status').textContent=data.days.length?'':'En attente de la première comparaison quotidienne.';
+    $('logout').hidden=false;
+    $('login').hidden=true;
+    if(!data.days.length) return;
+    $('line').replaceChildren(...data.numbers.map(n=>new Option('Ligne '+n,n)));
+    $('day').replaceChildren(...data.days.slice().reverse().map(d=>new Option(label(d.date),d.date)));
+    render();
+    $('report').hidden=false;
+  } catch {$('status').textContent='Impossible de charger le bilan.'}
+};

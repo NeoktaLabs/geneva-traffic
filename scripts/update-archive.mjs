@@ -74,7 +74,7 @@ export async function update(worker=null,html=null) {
   execFileSync(process.execPath,['scripts/build.mjs'],{stdio:'inherit'});
   if(worker) {
     const archive=JSON.parse(readFileSync('.cache/durations.txt'));
-    console.log('Modèle publié pour le',await worker.publish(archive));
+    console.log('Modèle publié pour le',await worker.publish(archive,JSON.parse(readFileSync('.cache/precision.json'))));
   }
 }
 const watch=process.argv.includes('--watch');

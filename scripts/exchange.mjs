@@ -22,8 +22,8 @@ export function exchange({TRANSIT_WORKER_URL:url,CALIBRATION_TOKEN:token},reques
         throw Error('Journal incompatible '+date);
       return data;
     },
-    async publish(archive) {
-      const data=await call(null,archive);
+    async publish(archive,reports=[]) {
+      const data=await call(null,reports.length?{archive,reports}:archive);
       if(data.updated!==archive.dates.at(-1)) throw Error('Mise à jour non confirmée');
       return data.updated;
     }

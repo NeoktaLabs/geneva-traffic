@@ -39,8 +39,11 @@ test('25 · le retard habituel retient la simulation au départ sans altérer le
   assert.equal(at({...run,departureUncertain:true},120),null);
   const times=run.times.map(([a,d])=>[a+1,d+1]);
   const revised={...run,times,changes:times.map(()=>[1,1]),begin:721,anchor:0};
-  assert.equal(at({...revised,anchor:-1},62),null);
-  assert.ok(at({...revised,anchor:-1},92));
+  const single={...revised,anchor:-1,checked:721,firstReading:true};
+  assert.equal(at(single,62),null);
+  assert.equal(at(single,92).provisional,true);
+  assert.deepEqual(at(single,92).xy,line.route.stops[run.pattern.coords[0]].xy);
+  assert.equal(at({...single,firstReading:false},92),null);
   assert.equal(at(revised,62).live.anchor,0);
   assert.equal(at(revised,62).prior,undefined);
   assert.equal(at({...revised,cancelled:true},62),null);

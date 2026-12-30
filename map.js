@@ -317,7 +317,8 @@ function createMap(root, selectStop, short, selectQuay) {
       }
     }
   }
-  function placeVehicles() {
+  const reduced=matchMedia('(prefers-reduced-motion: reduce)');
+  function placeVehicles(animate=false) {
     // Réserver d'abord la position du véhicule choisi. Garder chaque repère
     // sur la ligne et ne décaler le pictogramme que s'il y a superposition.
     const placed=[];
@@ -345,6 +346,15 @@ function createMap(root, selectStop, short, selectQuay) {
       button.style.setProperty('--anchor-y',-dy+'px');
       button.style.setProperty('--leader',Math.hypot(dx,dy)+'px');
       button.style.setProperty('--angle',Math.atan2(-dy,-dx)+'rad');
+      const x=parseFloat(button.style.left)-u-dx,y=parseFloat(button.style.top)-t-dy;
+      const step=Math.hypot(x,y);
+      if(step>0) {
+        button.motion?.cancel();
+        if(animate && !reduced.matches && step<22 && !muted && !dx && !dy) {
+          button.motion=button.animate([{translate:x+'px '+y+'px'},{translate:'0 0'}],
+            {duration:800,easing:'linear'});
+        }
+      }
       button.style.left=u+dx+'px';
       button.style.top=t+dy+'px';
     }
@@ -468,7 +478,11 @@ function createMap(root, selectStop, short, selectQuay) {
       if(preview) fitPreview();else draw();
     }
   }
+  function manualView() {
+    root.dispatchEvent(new Event('manualview'));
+  }
   function zoom(factor,x,y,dx=0,dy=0) {
+    manualView();
     autoCenter=false;
     follow=false;
     const next=clamp(scale*factor,minScale(),zoomLimit);
@@ -483,7 +497,7 @@ function createMap(root, selectStop, short, selectQuay) {
   }
   $('plus').onclick=()=>step(1.5);
   $('minus').onclick=()=>step(1/1.5);
-  $('fit').onclick=()=>{autoCenter=false;preview?fitPreview():fit()};
+  $('fit').onclick=()=>{manualView();autoCenter=false;preview?fitPreview():fit()};
   root.addEventListener('wheel',e=>{
     e.preventDefault();
     zoom(Math.exp(-clamp(e.deltaY,-150,150)*.003),e.clientX,e.clientY);
@@ -534,6 +548,7 @@ function createMap(root, selectStop, short, selectQuay) {
   new ResizeObserver(resize).observe(root);
   matchMedia('(prefers-color-scheme: dark)').addEventListener('change',()=>{theme();draw()});
   return {setRoutes,fit,focus,showPreview,
+    refreshTheme() {theme();if(scale) requestDraw()},
     follow(point) {follow=true;focus(point,.95)},
     setTraffic(data) {
       if(traffic===data) return;
@@ -573,7 +588,7 @@ function createMap(root, selectStop, short, selectQuay) {
       if(code) focus(quays[0].xy,2.2);
       else requestDraw();
     },
-    update(list,key) {
+    update(list,key,tracking=false) {
       vehicles=list;
       if(preview) return;
       const bus=key?list.find(b=>b.run.key===key):null;
@@ -584,7 +599,10 @@ function createMap(root, selectStop, short, selectQuay) {
         links=bus?remainingLinks(bus):[];
         requestDraw();
       }
-      placeVehicles();
+      if(tracking && bus) {
+        center(bus.xy);
+        requestDraw();
+      } else placeVehicles(true);
     },
     locate(xy,explicit) {
       if (!contains(xy)) return false;

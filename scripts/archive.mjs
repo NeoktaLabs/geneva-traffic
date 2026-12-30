@@ -1,5 +1,5 @@
 // Archives IST-Daten suisses. Un seul jour en mémoire, aucun identifiant publié.
-import {calibration,median,spread} from './calibration.mjs';
+import {calibration,median,spread,dailyReport} from './calibration.mjs';
 import {existsSync,createReadStream,readFileSync,writeFileSync,renameSync} from 'node:fs';
 import {createInterface} from 'node:readline';
 import {travelSlot,motionProfile,createSchedule} from '../.cache/shared.mjs';
@@ -54,7 +54,9 @@ async function samples(file) {
     const plannedStart=seconds(first[17]+':00',date),actualStart=seconds(first[18],date);
     if(direction && variants.every(v=>v[0]?.startsWith(direction+'-')) && first[19]==='REAL' &&
        first[20]==='false' && Number.isFinite(plannedStart) && Number.isFinite(actualStart)) {
-      departures.push({number,date,link:direction+'-'+calls[0].id.split(':')[3],
+      const final=calls.at(-1).start;
+      const end=final[16]==='REAL' && final[20]==='false'?seconds(final[15],date):NaN;
+      departures.push({number,date,end,link:direction+'-'+calls[0].id.split(':')[3],
         planned:plannedStart,start:actualStart,slot:travelSlot(date,plannedStart/60)});
     }
     let journey=[],next=0;
@@ -79,7 +81,7 @@ async function samples(file) {
   return {rows,departures};
 }
 
-const learner=calibration();
+const learner=calibration(),reports=[];
 const args=process.argv.slice(2);
 const files=args.filter(f=>!f.startsWith('--'));
 if(!files.length) throw Error('Indiquer les CSV IST-Daten, un fichier par date de service.');
@@ -93,6 +95,7 @@ for(const file of files) {
   const record=existsSync(journal)?JSON.parse(readFileSync(journal)):null;
   const forecasts=record?.version===catalog[0].version && record.date===date?record.rows:[];
   const score=learner.day(rows,forecasts,departures);
+  if(forecasts.length) reports.push(dailyReport(date,[...routes.keys()],rows,forecasts,departures));
   if(score.count) console.log(date,score.count,'arrivées comparées, erreur absolue moyenne',score.mae,'s');
   console.log(date,rows.length,'trajets entre arrêts');
   for(const {number,slot,link,duration,dwell} of rows) {
@@ -166,4 +169,5 @@ if(!args.includes('--dry-run')) {
   const data={version:catalog[0].version,dates:[...days].sort(),stats,...learner.result()};
   writeFileSync('.cache/durations.tmp','const genevaDurations='+JSON.stringify(data)+';\n');
   renameSync('.cache/durations.tmp','data/durations.js');
+  writeFileSync('.cache/precision.json',JSON.stringify(reports));
 }

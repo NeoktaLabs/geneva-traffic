@@ -29,9 +29,10 @@ test('Le mouvement part du dernier départ probable et ignore les horaires suiva
   run.times[2]=[615,615,0];
   run.finish=615;
   assert.deepEqual(at(30).xy,initial.xy);
-  assert.equal(at(65).waiting,true);
+  assert.equal(at(65).live.held,true);
   assert.equal(at(65).xy[0],200);
-  assert.equal(at(105).xy[0],300);
+  assert.equal(at(105).xy[0],200);
+  assert.equal(at(105).next,1);
   run.anchor=1;
   run.times[1]=[602,602+10/60,1];
   assert.equal(at(70).xy[0],200);
@@ -94,19 +95,46 @@ test('Le calcul routier refuse les passages futurs, trop anciens et les retards 
   assert.equal(project(601),null);
 });
 
-test('Retour au retard nul en pleine course · départ estimé, maintien du repère et révision',()=>{
+test('Retour au retard nul · aucune progression sur un départ purement théorique',()=>{
   const {run,at}=example();
   run.times[1]=[602,602,1];
   run.changes[1]=[0,0];
   run.anchor=-1;
   run.lastPassed=1;
-  const v=at(65);
-  assert.equal(v.live.tentative,true);
-  assert.equal(v.live.anchor,1);
+  assert.equal(at(65),null);
   run.anchor=0;
-  assert.equal(at(65,null,v.live.state).live.tentative,false);
+  const v=at(65);
+  assert.ok(v.live.held);
+  assert.equal(v.xy[0],200);
+  assert.equal(at(115,jam(),v.live.state).xy[0],200);
   run.changes[0][1]=0;
-  assert.equal(at(65).live, null);
+  assert.equal(at(65),null);
+});
+
+test('Douze lignes dans les deux sens · aucun franchissement sans départ probable suivant',()=>{
+  const routes=JSON.parse(readFileSync('.cache/catalog.txt'));
+  const history=JSON.parse(readFileSync('.cache/durations.txt'));
+  for(const route of routes) {
+    const schedule=createSchedule(route);
+    for(const direction of [0,1]) {
+      const trip=schedule.day('2026-12-24',direction).find(r=>!r.shift && r.pattern.links.length>5);
+      const run={...trip,changes:trip.times.map(()=>[1,1]),times:trip.times.map(([a,b])=>[a+1,b+1]),
+        begin:trip.begin+1,finish:trip.finish+1,anchor:0,checked:trip.begin+1};
+      const at=sec=>schedule.locate(run,run.begin+sec/60,null,null,history);
+      const first=at(1);
+      assert.equal(first.next,1);
+      const stop=at(239);
+      assert.equal(stop.next,1);
+      if(stop.live.held) assert.deepEqual(stop.xy,route.stops[run.pattern.coords[1]].xy);
+      assert.equal(at(241),null);
+      run.anchor=1;
+      const next=run.times[1][1];
+      run.checked=next-.1;
+      assert.equal(schedule.locate(run,next+.2,null,null,history),null);
+      run.checked=next+.1;
+      assert.equal(schedule.locate(run,next+.2,null,null,history).next,2);
+    }
+  }
 });
 
 test('Tracés de Genève · liaisons et sites réservés dans les deux sens',()=>{

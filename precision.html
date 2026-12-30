@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="fr-CH">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
+<title>Précision · Geneva Transit</title>
+<link rel="stylesheet" href="precision.css">
+<script src="precision.js" defer></script>
+</head>
+<body>
+<header><a href="./">‹ Geneva Transit</a><button id="logout" hidden>Se déconnecter</button></header>
+<main>
+<small>Administration · 12 lignes</small>
+<h1>Précision des arrivées</h1>
+<p>Comparaison des prévisions de la carte avec les passages enregistrés aux arrêts.</p>
+<form id="login" autocomplete="off">
+<label for="token">Clé de lecture</label>
+<input type="password" id="token" autocomplete="off" required minlength="32" placeholder="PRECISION_TOKEN">
+<button>Ouvrir le bilan</button>
+</form>
+<p id="status" role="status"></p>
+<div id="report" hidden>
+<div class="controls"><label>Ligne <select id="line"></select></label><label>Journée <select id="day"></select></label></div>
+<section id="stats"></section>
+<section class="card"><h2>Erreur médiane sur 30 jours</h2>
+<p id="period"></p><div id="chart"></div><p id="reading"></p>
+</section>
+<section class="card"><h2>Tronçons les moins précis</h2><p>Par erreur médiane, à partir de trois arrivées comparées.</p><div id="worst"></div></section>
+<section class="card"><h2>Les 12 lignes ce jour-là</h2><div class="scroll">
+<table><thead><tr><th>Ligne</th><th>Arrivées</th><th>Écart médian</th><th>Sous 30 s</th><th>En avance</th><th>Absentes</th></tr></thead><tbody></tbody></table>
+</div></section>
+<details><summary>Comment lire le bilan ?</summary>
+<p>Une seule estimation par trajet entre deux arrêts, émise au moins dix secondes avant l’arrivée estimée. L’écart est absolu, en secondes. Les écarts de plus de trois minutes comptent aussi. Le bilan mesure les heures de passage, sans mesure GPS.</p>
+<p>« En avance » indique la part des comparaisons où la simulation progressait déjà avant le départ réel du quai. Cette proportion concerne les tronçons avec une estimation exploitable. Les courses absentes sont celles jamais visibles dans la simulation de référence pendant le parcours réel, sur au moins deux relevés. Les périodes sans collecte et les rapprochements ambigus sont exclus.</p>
+<p>Les données arrivent après publication des archives. Un tiret signale une mesure indisponible.</p></details>
+</div>
+</main></body></html>

@@ -1,8 +1,9 @@
-import {createJourneys} from '../.cache/shared.mjs';
+import {createJourneys,predictionSince,stableAnchor} from '../.cache/shared.mjs';
 import {localTime} from './learning.mjs';
 
 export const cadence=10000;
 const ttl=90000;
+const refresh=30000;
 export function freshState(version) {
   return {version,attempts:{},trips:{},boards:{},retryAt:0};
 }
@@ -11,7 +12,7 @@ export function freshState(version) {
 // Les terminus ont des places réservées. Les consultations tournent par ancienneté.
 function plan(lines,stations,subscriptions,state,now) {
   const {date,minutes}=localTime(lines[0].schedule,now);
-  const origins=new Set(),trips=[];
+  const origins=new Set(),trips=[],secondary=[];
   for(const line of lines) {
     if(line.date!==date) {
       line.day=line.schedule.day(date,null);
@@ -20,21 +21,31 @@ function plan(lines,stations,subscriptions,state,now) {
     for(const run of line.day) {
       const {key,begin,finish}=run;
       const old=state.trips[key];
-      if(begin>minutes+6 || Math.max(finish,run.shift+(old?.end??0))<minutes-12) continue;
+      const end=Math.max(finish,old?.end==null?finish:run.shift+old.end);
+      if(begin>minutes+6 || end<minutes-12) continue;
       const origin=stations.byName.get(line.route.stops[run.pattern.ids[0]].name);
       if(origin && minutes>=begin-1 && minutes<Math.max(begin+5,run.shift+(old?.origin||0)+2)) origins.add(origin.id);
       const last=state.attempts[key]||0;
-      if(now-last>=30000) trips.push({line,run,origin,last,priority:begin<=minutes+1 && finish>=minutes-2});
+      if(now-last<refresh) continue;
+      const job={line,run,origin,last};
+      if(begin<=minutes+1 && end>=minutes-1) trips.push(job);
+      else if(now-last>=60000) secondary.push(job);
     }
   }
   const byAge=(a,b)=>(state.attempts[a]||0)-(state.attempts[b]||0);
-  const due=id=>stations.byId.has(id) && now-(state.attempts[id]||0)>=30000;
+  const due=id=>stations.byId.has(id) && now-(state.attempts[id]||0)>=refresh;
   const reserve=[...origins].filter(due).sort(byAge).slice(0,5);
   const rest=[...new Set([...subscriptions,...origins])].filter(id=>due(id)&&!reserve.includes(id)).sort(byAge);
   const boards=reserve.concat(rest).slice(0,10);
-  // Une course moins urgente finit par dépasser les courses déjà servies.
-  trips.sort((a,b)=>(a.last-20000*a.priority)-(b.last-20000*b.priority));
-  return {trips:trips.slice(0,45-boards.length),boards,minutes};
+  // Au plus six places prioritaires pour les véhicules sélectionnés, jamais
+  // deux appels pour une même course. Le reste tourne par ancienneté.
+  const oldest=(a,b)=>a.last-b.last;
+  trips.sort(oldest);
+  secondary.sort(oldest);
+  const selected=new Set(trips.filter(job=>subscriptions.has('@'+job.run.key)).slice(0,6));
+  // Garder une place pour détecter notamment un retard après la fin théorique.
+  const ordered=[...selected,...secondary.slice(0,1),...trips.filter(job=>!selected.has(job)),...secondary.slice(1)];
+  return {trips:ordered.slice(0,45-boards.length),boards,minutes,selected:selected.size};
 }
 
 function pack(line,run,update,old,at,checked,board) {
@@ -54,17 +65,74 @@ function pack(line,run,update,old,at,checked,board) {
       if(changes[i][1]!==0 && (anchor<0 || times[i][1]>times[anchor][1])) anchor=i;
     }
   }
+  const compact=changes.map(([a,b])=>a===b?a:[a,b]);
+  const since=predictionSince(compact,old?.changes,at,old?.since??old?.at);
+  anchor=stableAnchor(anchor,old?.anchor,since,at,changes,times,checked);
   const origin=board && line.originAt(run,board.rows);
-  return {at,checked,passed,anchor,origin:origin??old?.origin,boardChecked:!!board||old?.boardChecked,
-    end:times.at(-1)[0],changes:changes.map(([a,b])=>a===b?a:[a,b]),
+  return {at,checked,passed,anchor,firstReading:!old?.changes,origin:origin??old?.origin,boardChecked:!!board||old?.boardChecked,
+    end:times.at(-1)[0],changes:compact,since,
     quays:Object.keys(quays).length?quays:undefined};
+}
+
+// Quai de départ et d'arrivée dans l'ordre du parcours. Comparer également
+// la géométrie intermédiaire pour exclure détours et chaussées parallèles.
+export function connectCorridors(lines) {
+  const groups=new Map();
+  for(const line of lines) {
+    const {route}=line;
+    line.corridors=new Map();
+    for(const p of route.patterns) for(const [i,link] of p.links.entries()) {
+      const s=route.segments[link];
+      if(s.source!==route.number || line.corridors.has(link)) continue;
+      const length=s.lengths.at(-1);
+      if(length<35) continue;
+      const key=[route.mode||'Bus',p.coords[i],p.coords[i+1]].join('/');
+      const options=groups.get(key)||[];
+      const points=[];
+      let j=1;
+      for(let n=0;n<=12;n++) {
+        const d=n*length/12;
+        while(j<s.path.length-1 && s.lengths[j]<d) j++;
+        const f=(d-s.lengths[j-1])/(s.lengths[j]-s.lengths[j-1]||1);
+        const [x,y]=s.path[j-1], [u,v]=s.path[j];
+        points.push([x+(u-x)*f,y+(v-y)*f,s.exposure?.[j]??100]);
+      }
+      let group=options.find(g=>Math.abs(g.length-length)<=length*.05 &&
+        Math.abs(g.reserved-(s.reserved||0))<=.1 && points.every(([x,y,e],n)=>
+          Math.hypot(x-g.points[n][0],y-g.points[n][1])<=10 && Math.abs(e-g.points[n][2])<=25));
+      if(!group) {
+        group={length,points,reserved:s.reserved||0,lines:new Set(),series:[]};
+        options.push(group);
+        groups.set(key,options);
+      }
+      group.lines.add(route.number);
+      line.corridors.set(link,group);
+    }
+  }
+  for(const line of lines) for(const [link,g] of line.corridors) {
+    if(g.lines.size<2) line.corridors.delete(link);
+  }
+}
+
+// Les échantillons sont des prévisions échues, pas des vitesses GPS.
+// Garder une seule mesure par course et écarter les indications périmées.
+export function corridorTime(group,number,trip,now,departure,sample) {
+  const series=group.series.filter(s=>(s.trip!==trip || sample===undefined) && s.at<=now && now-s.at<20*60000);
+  if(sample && sample.duration>=10 && sample.at<=now && now-sample.at<20*60000)
+    series.push({...sample,number});
+  series.sort((a,b)=>b.at-a.at);
+  group.series=series.slice(0,20);
+  const eligible=series.filter(s=>s.trip!==trip && s.at<=departure).slice(0,5);
+  if(eligible.length<3 || !eligible.some(s=>s.number!==number)) return;
+  const values=eligible.map(s=>s.duration).sort((a,b)=>a-b);
+  return Math.round((values[(values.length-1)>>1]+values[values.length>>1])/2);
 }
 
 // Historique court en mémoire par ligne, sens et liaison. Réutiliser les
 // collectes du réseau, sans requêtes supplémentaires ni identifiants diffusés.
 export function recentTimes(line,run,update,old,packet,now) {
   const groups=line.paces??=new Map();
-  const recent={};
+  const recent={},cross={};
   const before=old?.changes && now-old.at<ttl && old.checked<packet.checked;
   const {times,changes}=update;
   const corrected=changes.some((pair,i)=>pair.some((v,j)=>v!=null && v!==0 && times[i][j]<=packet.checked));
@@ -73,19 +141,33 @@ export function recentTimes(line,run,update,old,packet,now) {
     const start=times[i][1],end=times[i+1][0];
     const age=packet.checked-end;
     if(start>packet.checked+3 || age>=90) continue;
-    const series=(groups.get(key)||[]).filter(s=>now-s.at<90*60000 && s.at<=now && s.trip!==run.key);
+    const series=(groups.get(key)||[]).filter(s=>now-s.at<90*60000 && s.at<=now);
+    // Une série gelée ne crée plus de mesures. Conserver les passages
+    // antérieurs déjà acquis jusqu'à leur expiration ou une vraie révision.
+    const frozen=now-packet.since>=120000;
+    const saved=frozen && series.find(s=>s.trip===run.key);
+    const index=series.findIndex(s=>s.trip===run.key);
+    if(index>=0 && !saved) series.splice(index,1);
     const same=(k,j)=>changes[k][j]!=null &&
       (Array.isArray(old.changes[k])?old.changes[k][j]:old.changes[k])===changes[k][j];
     const duration=Math.round((end-start)*60);
     // Deux lectures concordantes, aux deux extrémités. Les durées nulles
     // arrondies restent dans la fenêtre afin de ne pas favoriser les bus lents.
-    if(before && corrected && age>=0 && duration>=0 && duration<=600 &&
+    let sample;
+    if(before && corrected && !frozen && age>=0 && duration>=0 && duration<=600 &&
        same(i,1) && same(i+1,0) && (i>0 || (packet.boardChecked && !(packet.origin>start)))) {
       const at=now-Math.round(age*60000);
-      series.push({at,trip:run.key,duration});
+      sample={at,trip:run.key,duration};
+      series.push(sample);
     }
     series.sort((a,b)=>b.at-a.at);
     groups.set(key,series.slice(0,6));
+    const group=line.corridors?.get(link);
+    if(group) {
+      const pooled=corridorTime(group,line.route.number,run.key,now,now-(packet.checked-start)*60000,
+        frozen ? undefined : (sample && (changes[i][1] || changes[i+1][0]) ? sample : null));
+      if(age<=1 && pooled) cross[i]=pooled;
+    }
     if(age>1) continue;
     const previous=series.filter(s=>s.trip!==run.key && s.at<=now-(packet.checked-start)*60000).slice(0,5);
     if(previous.length===5) {
@@ -94,21 +176,22 @@ export function recentTimes(line,run,update,old,packet,now) {
     }
   }
   if(Object.keys(recent).length) packet.recent=recent;
+  if(Object.keys(cross).length) packet.cross=cross;
 }
 
-export async function collect(lines,stations,subscriptions,state,now,request=fetch) {
-  const changed={},boards={};
+export async function collect(lines,stations,subscriptions,state,now,request=fetch,onProgress) {
+  let changed={},boards={};
   for(const map of [state.trips,state.boards]) {
     for(const [key,item] of Object.entries(map)) if(now-item.at>=ttl) delete map[key];
   }
   // Conserver la place des arrêts dans la rotation même après expiration du tableau.
   for(const [key,at] of Object.entries(state.attempts)) {
-    if(now-at>=(stations.byId.has(key)?3600000:ttl)) delete state.attempts[key];
+    if(now-at>=(stations.byId.has(key)?3600000:15*60000)) delete state.attempts[key];
   }
   if(now<state.retryAt) return {changed,boards};
   const planNow=plan(lines,stations,subscriptions,state,now);
   const jobs=[];
-  const received=[];
+  let received=[];
   const deadline=AbortSignal.timeout(8500);
   async function get(url) {
     const response=await request(url,{signal:deadline,redirect:'manual',cache:'no-store'});
@@ -123,7 +206,7 @@ export async function collect(lines,stations,subscriptions,state,now,request=fet
   for(const id of planNow.boards) jobs.push(async()=>{
     state.attempts[id]=now;
     const rows=await journeys.board(stations.byId.get(id));
-    boards[id]=state.boards[id]={at:now,rows:rows.slice(0,18)};
+    boards[id]={at:now,rows:rows.slice(0,18)};
   });
   for(const job of planNow.trips) jobs.push(async()=>{
     const {run,line}=job;
@@ -133,38 +216,67 @@ export async function collect(lines,stations,subscriptions,state,now,request=fet
     if(!response.ok) {await response.body?.cancel();return}
     received.push([job,line.decode(run,await response.json())]);
   });
+  // Lancer jusqu’à deux véhicules suivis dès la première vague, même si
+  // les tableaux sont lents. Le contrôle du terminus reste dans flush().
+  jobs.unshift(...jobs.splice(planNow.boards.length,Math.min(2,planNow.selected)));
   async function drain() {
     while(jobs.length && !deadline.aborted && now>=state.retryAt) {
       try {await jobs.shift()()} catch { /* La dernière prévision valide garde son heure d'origine. */ }
     }
   }
-  await Promise.all(Array.from({length:5},drain));
-  for(const [{run,line,origin},update] of received) {
-    const key=run.key;
-    const checked=planNow.minutes-run.shift+new Date(now).getUTCSeconds()/60;
-    const old=state.trips[key];
-    const packet=pack(line,run,update,old,now,checked,state.boards[origin?.id]);
-    if(packet?.changes) recentTimes(line,run,update,old,packet,now);
-    else if(packet?.cancelled && line.paces) {
-      for(const [key,series] of line.paces) line.paces.set(key,series.filter(s=>s.trip!==run.key));
+  // Ne pas attendre une réponse lente pour diffuser les autres. Un seul
+  // envoi intermédiaire au maximum et une seule lecture comptée par course.
+  function flush(final) {
+    Object.assign(state.boards,boards);
+    const waiting=[];
+    for(const [job,update] of received) {
+      const {run,line,origin}=job;
+      if(!final && planNow.boards.includes(origin?.id) && !boards[origin.id]) {
+        // Le tableau du terminus peut encore repousser le départ.
+        waiting.push([job,update]);
+        continue;
+      }
+      const key=run.key;
+      const checked=planNow.minutes-run.shift+new Date(now).getUTCSeconds()/60;
+      const old=state.trips[key];
+      const packet=pack(line,run,update,old,now,checked,state.boards[origin?.id]);
+      if(packet?.changes) recentTimes(line,run,update,old,packet,now);
+      else if(packet?.cancelled && line.paces) {
+        for(const [key,series] of line.paces) line.paces.set(key,series.filter(s=>s.trip!==run.key));
+        for(const group of line.corridors?.values()||[]) group.series=group.series.filter(s=>s.trip!==run.key);
+      }
+      if(packet) state.trips[key]=packet;
+      else delete state.trips[key];
+      changed[key]=packet;
     }
-    if(packet) state.trips[key]=packet;
-    else delete state.trips[key];
-    changed[key]=packet;
-  }
-  // Un report au terminus doit bloquer le départ même si /trip est en retard.
-  for(const line of lines) {
-    for(const run of line.day) {
-      const packet=state.trips[run.key];
-      if(!packet?.changes) continue;
-      const id=stations.byName.get(line.route.stops[run.pattern.ids[0]].name)?.id;
-      if(!boards[id]) continue;
-      packet.origin=line.originAt(run,boards[id].rows)??packet.origin;
-      packet.boardChecked=true;
-      changed[run.key]=packet;
+    // Un report au terminus doit bloquer le départ même si /trip est en retard.
+    if(Object.keys(boards).length) for(const line of lines) {
+      for(const run of line.day) {
+        const packet=state.trips[run.key];
+        if(!packet?.changes) continue;
+        const id=stations.byName.get(line.route.stops[run.pattern.ids[0]].name)?.id;
+        if(!boards[id]) continue;
+        packet.origin=line.originAt(run,boards[id].rows)??packet.origin;
+        packet.boardChecked=true;
+        changed[run.key]=packet;
+      }
     }
+    received=waiting;
+    const batch={changed,boards};
+    changed={};
+    boards={};
+    return batch;
   }
-  return {changed,boards};
+  const timer=onProgress && setTimeout(()=>{
+    const batch=flush(false);
+    if(Object.keys(batch.changed).length || Object.keys(batch.boards).length) onProgress(batch);
+  },1000);
+  try {
+    await Promise.all(Array.from({length:5},drain));
+  } finally {
+    if(timer) clearTimeout(timer);
+  }
+  return flush(true);
 }
 
 export function stationIndex(stops) {

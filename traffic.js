@@ -2,21 +2,47 @@
 const trafficEndpoint='https://app2.ge.ch/tergeoservices/rest/services/Hosted/SEGMENTS_INFOMOBILITE_LAST_RELATIONAL/FeatureServer/0/query';
 const trafficTTL=5*60000;
 
-function readTraffic(data,now) {
+// Le temps "fluide" du SITG est une référence routière. Il n'est pas
+// le temps habituel d'un bus. Comparer le capteur à ses propres mesures
+// fluides antérieures avant de modifier les durées historiques du réseau.
+function relativeFlow(history,a,reference) {
+  const t=a.dateheure;
+  const past=(history[a.idsegment]||[]).filter(([at])=>at<t && t-at<=15*60000).slice(-5);
+  const typical=past.length===5?past.map(([,s])=>s).sort((x,y)=>x-y)[2]:null;
+  history[a.idsegment]=[...past,[t,a.tempsparcours]];
+  // Au démarrage, seule une mesure plus rapide que le temps fluide
+  // apporte un indice d'amélioration. Une mesure plus lente reste neutre.
+  const ratio=typical?a.tempsparcours/typical:Math.min(1,a.tempsparcours/reference);
+  return Math.min(130,Math.max(70,Math.round(ratio*100)));
+}
+
+function readTraffic(data,now,history={}) {
   if(data.error || data.exceededTransferLimit || data.spatialReference?.wkid!==2056 ||
      !Array.isArray(data.features)) throw Error('Trafic indisponible');
-  const roads=[],flow={};
-  const latest=Math.max(0,...data.features.map(f=>f.attributes?.dateheure).filter(t=>Number.isFinite(t) && t<=now+30000));
+  const roads=[],flow={},flowAt={};
+  for(const [id,series] of Object.entries(history))
+    if(now-series.at(-1)[0]>15*60000) delete history[id];
+  // Le SITG met les capteurs à jour par lots. Chaque mesure a sa propre durée de validité.
+  const latest=new Map();
   let timestamp=0;
-  for(const {attributes:a,geometry} of data.features) {
+  for(const feature of data.features) {
+    const a=feature.attributes;
     if(!Number.isFinite(a?.dateheure) || a.dateheure>now+30000 || now-a.dateheure>=trafficTTL ||
        !(a.indiceconfiance>0) || ![1,2,3].includes(a.etat)) continue;
+    const key=Number.isInteger(a.idsegment)?a.idsegment:feature;
+    const old=latest.get(key)?.attributes;
+    if(!old || old.dateheure<a.dateheure || (old.dateheure===a.dateheure && old.etat<a.etat))
+      latest.set(key,feature);
+  }
+  for(const {attributes:a,geometry} of latest.values()) {
     timestamp=Math.max(timestamp,a.dateheure);
     const match=/^(\d+) min (\d+) s$/.exec(a.tempsparcoursfluide);
     const normal=match && Number(match[1])*60+Number(match[2]);
     if(a.etat===1) {
-      if(a.dateheure===latest && Number.isInteger(a.idsegment) && normal && a.tempsparcours>0 && a.indiceconfiance>=50)
-        flow[a.idsegment]=Math.min(130,Math.max(70,Math.round(a.tempsparcours/normal*100)));
+      if(Number.isInteger(a.idsegment) && normal && Number.isFinite(a.tempsparcours) && a.tempsparcours>0 && a.indiceconfiance>=50) {
+        flow[a.idsegment]=relativeFlow(history,a,normal);
+        flowAt[a.idsegment]=a.dateheure;
+      }
       continue;
     }
     const ratio=normal && a.tempsparcours>normal && a.indiceconfiance>=50 ?
@@ -28,7 +54,7 @@ function readTraffic(data,now) {
     }
   }
   if(!timestamp) throw Error('Mesures absentes ou périmées');
-  return {timestamp,roads,flow};
+  return {timestamp,roads,flow,flowAt};
 }
 
 // Retenir au plus un ralentissement concordant par arête du tracé.
@@ -68,7 +94,19 @@ function roadProfile(segment,roads) {
   return overlap>=35 ? weights : null;
 }
 
-function trafficSnapshot({roads,timestamp,flow={}}) {
+function trafficSnapshot({roads,timestamp,flow={},flowAt={}}) {
+  const oldest=Math.min(timestamp,...Object.values(flowAt),...roads.map(r=>r.time??timestamp));
+  function fresh(now) {
+    if(timestamp>now+30000 || now-timestamp>=trafficTTL) return null;
+    if(now-oldest<trafficTTL) return snapshot;
+    const current={},times={};
+    for(const [id,value] of Object.entries(flow)) {
+      const t=flowAt[id]??timestamp;
+      if(now-t<trafficTTL) {current[id]=value;times[id]=t}
+    }
+    return trafficSnapshot({timestamp,flow:current,flowAt:times,
+      roads:roads.filter(r=>now-(r.time??timestamp)<trafficTTL)});
+  }
   const profiles=new WeakMap();
   function slow(segment) {
     if(!profiles.has(segment)) profiles.set(segment,roadProfile(segment,roads));
@@ -103,14 +141,15 @@ function trafficSnapshot({roads,timestamp,flow={}}) {
     }
     return matched?1+adjustment*(segment.tram ? .35 : 1):null;
   }
-  return {roads,timestamp,flow,distance,slow,factor,fluid};
+  const snapshot={roads,timestamp,flow,flowAt,distance,slow,factor,fluid,fresh};
+  return snapshot;
 }
 
 function createTraffic(request=fetch,clock=Date.now) {
-  let snapshot=null,next=0,pending=false,version=0;
+  let snapshot=null,next=0,pending=false,version=0,localHistory={};
   const params=new URLSearchParams({where:'etat IN (1,2,3)',outFields:'idsegment,etat,dateheure,indiceconfiance,tempsparcours,tempsparcoursfluide',
     outSR:2056,geometryPrecision:0,f:'json'});
-  async function refresh() {
+  async function refresh(history=localHistory) {
     const now=clock(),token=version;
     if(pending || now<next) return;
     pending=true;
@@ -122,19 +161,15 @@ function createTraffic(request=fetch,clock=Date.now) {
         if(response.status===429) next=now+1000*Math.max(120,Number(response.headers.get('Retry-After'))||0);
         return;
       }
-      const data=readTraffic(await response.json(),clock());
+      const data=readTraffic(await response.json(),clock(),history);
       if(token===version) snapshot=trafficSnapshot(data);
     } catch {
       // Une panne de la couche routière ne doit pas bloquer les horaires.
     } finally {pending=false}
   }
   function current() {
-    const now=clock();
-    if(snapshot && (now-snapshot.timestamp>=trafficTTL || snapshot.timestamp>now+30000)) snapshot=null;
-    if(snapshot && snapshot.roads.some(r=>now-r.time>=trafficTTL)) {
-      snapshot=trafficSnapshot({timestamp:snapshot.timestamp,flow:snapshot.flow,roads:snapshot.roads.filter(r=>now-r.time<trafficTTL)});
-    }
+    if(snapshot) snapshot=snapshot.fresh(clock());
     return snapshot;
   }
-  return {refresh,current,clear(){version++;snapshot=null;next=0}};
+  return {refresh,current,clear(){version++;snapshot=null;next=0;localHistory={}}};
 }

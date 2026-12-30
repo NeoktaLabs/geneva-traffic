@@ -20,7 +20,8 @@ export function localWorker(service,catalog,pages=false,bindings={}) {
     }];
   if(pages) workers.unshift({name:'pages',compatibilityDate:'2026-12-17',
     modules:[{type:'ESModule',path:'pages.mjs',contents:
-      "import {onRequestGet} from './functions/api/live.js';export default {fetch(request,env){return onRequestGet({request,env})}}"},
+      "import {onRequestGet} from './functions/api/live.js';import {onRequestGet as report} from './functions/api/precision.js';export default {fetch(request,env){return (new URL(request.url).pathname==='/api/precision'?report:onRequestGet)({request,env})}}"},
+      {type:'ESModule',path:'functions/api/precision.js'},
       {type:'ESModule',path:'functions/api/live.js'}],
     serviceBindings:{LEARNING:'local'},outboundService:service});
   return new Miniflare(convertV4MiniflareOptions({cf:false,host:'127.0.0.1',logRequests:false,workers}));

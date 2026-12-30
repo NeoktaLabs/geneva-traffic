@@ -91,10 +91,24 @@ body.live {padding:0;overflow:hidden}
 .live #message {z-index:4;left:50%;transform:translateX(-50%);bottom:16%;color:var(--ink);font-size:14px;width:max-content;max-width:84%;padding:13px 18px}
 .live #about {max-width:min(410px,92vw);padding:23px;font-size:14px;line-height:1.5}
 .live #about::backdrop {background:#14283366}
-@media(prefers-color-scheme:dark){
- .live #genevaTransitFlat #lines button:not([aria-pressed=true]) {color:color-mix(in srgb,var(--color) 45%,white)}
- .live .marker {filter:brightness(1.4)}
-}
+.live #genevaTransitFlat[data-theme=dark] {color-scheme:dark}
+.live #genevaTransitFlat[data-theme=light] {color-scheme:light}
+.live #genevaTransitFlat #lines button:not([aria-pressed=true]) {color:light-dark(var(--color),color-mix(in srgb,var(--color) 45%,white))}
+.live #genevaTransitFlat #map {--road:light-dark(white,#40505b);--rail:light-dark(#c6c8bd,#637886)}
+.live #genevaTransitFlat {--mapland:light-dark(#f9f6ed,#192933);--mapwater:light-dark(#a9dfea,#123e55);--block:light-dark(#ede9df,#263844)}
+.live #genevaTransitFlat .marker {color:light-dark(var(--vehicle-color),color-mix(in srgb,var(--vehicle-color) 63%,white))}
+.live #genevaTransitFlat .marker .vehicle-number {color:inherit}
+.live #genevaTransitFlat .marker :is(.vehicle-body,.vehicle-roof,.vehicle-feet) {background-color:currentColor}
+.live #genevaTransitFlat .marker:not(.tram) .vehicle-feet {box-shadow:11px 0 0 currentColor}
+.live #genevaTransitFlat .marker .bearing {background:currentColor}
+.live #genevaTransitFlat .marker[data-confidence=moyenne]:not(.muted,.selected,:hover,:focus-visible) {opacity:.90}
+.live #genevaTransitFlat #tracking,.live .theme-choice {display:flex;align-items:center;justify-content:space-between;gap:10px;margin:10px 0}
+.live .theme-choice {font-weight:650}
+.live #genevaTransitFlat #followVehicle,.live .theme-choice select {background:var(--paper);color:var(--accent);border:0;font:inherit;font-weight:650;font-size:13px;padding:10px 15px;min-height:40px;border-radius:15px;white-space:nowrap}
+.live #genevaTransitFlat #followVehicle[aria-pressed=true] {background:var(--accent);color:var(--surface)}
+.live #freshness {font-size:12px;color:var(--muted);font-variant-numeric:tabular-nums}
+.live #freshness.old {color:light-dark(#924322,#ffb786)}
+.live #freshness::before {content:"";display:inline-block;height:7px;width:7px;margin-right:6px;background:currentColor;border-radius:50%}
 @media(max-width:760px) {
  .live #genevaTransitFlat {--inset:max(10px,env(safe-area-inset-left))}
  .live #dock {top:max(10px,env(safe-area-inset-top));width:calc(100% - 2 * var(--inset));max-height:none}

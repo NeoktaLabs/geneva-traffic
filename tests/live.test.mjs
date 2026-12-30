@@ -82,3 +82,66 @@ test('22 · prévisions mutualisées, départ repoussé, retard inchangé, perte
   assert.equal(read(60).received,start+30000);
   assert.equal(read(120).departureUncertain,true);
 });
+
+test('Pointe · la course du 25 sélectionnée passe toutes les 30 s sans évincer les autres lignes',async()=>{
+  const line=lines.find(l=>l.route.number==='25');
+  const run=line.schedule.day('2027-01-12',null).findLast(r=>r.begin<=1020 && r.finish>1023);
+  const state=freshState('test');
+  const watched=new Set([...ids,'@'+run.key,'@inconnu/2027-01-12']);
+  const seen=new Map(),selected=[];
+  for(let i=0;i<13;i++) {
+    let calls=0;
+    await collect(lines,stations,watched,state,now+i*10000,async url=>{
+      calls++;
+      const id=new URL(url).searchParams.get('id');
+      assert.notEqual(id,'inconnu');
+      assert.ok(!seen.has(url) || i-seen.get(url)>=3);
+      seen.set(url,i);
+      if(id===run.id) selected.push(i*10);
+      return Response.json({trips:[],station:{id},stationboard:[]});
+    });
+    assert.ok(calls<=45);
+    if(i===7) {
+      for(const other of lines) {
+        const active=other.day.filter(r=>r.begin<=1020 && r.finish>=1022);
+        assert.ok(active.length);
+        for(const r of active) assert.ok(state.attempts[r.key],r.key);
+      }
+    }
+  }
+  assert.deepEqual(selected,[0,30,60,90,120]);
+});
+
+test('Diffusion anticipée · le 22 attend son tableau en retard, les autres résultats partent une seule fois',
+  {timeout:5000},async()=>{
+  const data=JSON.parse(readFileSync('tests/fixtures/trip-22-230.json'));
+  const trip=data.trips[0],state=freshState('test');
+  const line=lines.find(l=>l.route.number==='22');
+  const run=line.schedule.day(trip.trip.date,null).find(t=>t.id===trip.trip.id);
+  let release;
+  const pending=new Promise(resolve=>{release=resolve});
+  const start=Date.parse('2026-12-24T10:34:10Z');
+  const batches=[];
+  const request=async url=>{
+    const id=new URL(url).searchParams.get('id');
+    if(id==='8592843') {
+      await pending;
+      const stop=structuredClone(trip.passList[0]);
+      stop.prognosis.departure='2026-12-24T11:37:00+0100';
+      return Response.json({station:{id},stationboard:[{...trip,stop}]});
+    }
+    if(id===run.id) return Response.json(data);
+    return Response.json({trips:[],station:{id},stationboard:[]});
+  };
+  const final=await collect([line],stations,new Set(['8592843',ids.find(id=>id!=='8592843')]),
+    state,start,request,batch=>{batches.push(batch);release()});
+  assert.equal(batches.length,1);
+  const first=batches[0];
+  assert.ok(Object.keys(first.boards).length);
+  assert.ok(Object.keys(first.changed).length);
+  assert.ok(!(run.key in first.changed));
+  assert.equal(final.changed[run.key].origin,697);
+  assert.equal(final.changed[run.key].anchor,-1);
+  for(const key of Object.keys(first.changed)) assert.ok(!(key in final.changed));
+  for(const id of Object.keys(first.boards)) assert.ok(!(id in final.boards));
+});

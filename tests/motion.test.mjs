@@ -43,7 +43,7 @@ test('Archives · douze lignes, deux directions, horaires publics immuables et t
     }
   }
 });
-test('25 · Malagnou et Florence à 11 h 33, le bus parcourt le tronçon',()=>{
+test('25 · Malagnou et Florence à 11 h 33, le départ probable conditionne la progression',()=>{
   const run=replay(239);
   assert.equal(run.times[4][1],run.times[5][0]);
   for(const lastPassed of [3,4,5]) {
@@ -51,7 +51,11 @@ test('25 · Malagnou et Florence à 11 h 33, le bus parcourt le tronçon',()=>{
     const {times}=motionProfile(route,live,null,null,archive);
     assert.ok((times[5][0]-times[4][1])*60>=9.99);
     const pos=schedule.locate(live,(times[5][0]+times[4][1])/2,null,null,archive);
-    assert.equal(pos.next,5);
+    assert.equal(pos.next,lastPassed===3?4:5);
+    if(lastPassed===3) {
+      assert.equal(pos.live.held,true);
+      assert.deepEqual(pos.xy,route.stops[run.pattern.coords[4]].xy);
+    }
     assert.ok(pos.profile.base[1]>=5 && !pos.waiting);
     assert.equal(times[5][1],694);
   }

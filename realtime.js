@@ -26,6 +26,16 @@ function createTripPool() {
   }
   return pool;
 }
+// Le début d'une série identique est une observation locale. Le fournisseur
+// ne date pas sa publication. Une relecture ne rajeunit pas la prévision.
+function predictionSince(changes,previous,at,since) {
+  return previous && Number.isFinite(since) && since<=at &&
+    JSON.stringify(previous)===JSON.stringify(changes)?since:at;
+}
+function stableAnchor(candidate,last,since,at,changes,times,checked) {
+  if(candidate<0 || at-since<120000 || candidate===last) return candidate;
+  return last>=0 && changes[last]?.[1] && times[last][1]<=checked ? last : -1;
+}
 function createRealtime(route,schedule,sharedPool) {
   const refresh = 30000, expiration = 90000;
   const fields = ['arrival','departure'];
@@ -98,7 +108,11 @@ function createRealtime(route,schedule,sharedPool) {
     });
     const platforms=run.pattern.ids.map((id,i)=>packet.quays?.[i]||route.stops[id].platform);
     const current=apply(run,{update:{times,changes,platforms,recent:packet.recent},received:packet.at,lastPassed:packet.passed});
+    current.since=packet.since;
+    current.cross=packet.cross;
     current.anchor=packet.anchor;
+    current.checked=packet.checked;
+    current.firstReading=packet.firstReading??(packet.anchor==null);
     const checked=Math.min(minute-run.shift,packet.checked);
     const revised=changes.some((pair,i)=>pair.some((v,j)=>v!=null && v!==0 && times[i][j]<=checked));
     const due=Math.max(run.times[0][1],packet.origin??-Infinity,times[0][1]);
@@ -113,7 +127,8 @@ function createRealtime(route,schedule,sharedPool) {
     const update=entry?.update;
     if (!update) return run;
     if (update.cancelled) return {...run,cancelled:true,received:entry.received};
-    return {...run,...update,received:entry.received,lastPassed:entry.lastPassed,anchor:entry.anchor,
+    return {...run,...update,received:entry.received,since:entry.since,lastPassed:entry.lastPassed,anchor:entry.anchor,
+      checked:entry.requestedMinute,firstReading:entry.firstReading,
       begin:run.shift+update.times[0][1],finish:run.shift+update.times.at(-1)[0]};
   }
 
@@ -170,6 +185,9 @@ function createRealtime(route,schedule,sharedPool) {
         // Un passage reste probable. Comparer deux lectures de la même course
         // et retirer ce repère dès qu'une heure est repoussée dans le futur.
         const previous=entry.update;
+        entry.firstReading=!previous?.times || clock()-entry.received>=expiration;
+        const last=entry.anchor;
+        entry.since=predictionSince(update?.changes,entry.firstReading?null:previous.changes,clock(),entry.since);
         entry.lastPassed=-1;
         entry.anchor=-1;
         if(previous?.times && update?.times && clock()-entry.received<expiration &&
@@ -183,6 +201,7 @@ function createRealtime(route,schedule,sharedPool) {
             }
           }
         }
+        if(update?.changes) entry.anchor=stableAnchor(entry.anchor,last,entry.since,clock(),update.changes,update.times,requestedMinute);
         entry.update=update;
         entry.requestedMinute=requestedMinute;
         entry.received=clock();

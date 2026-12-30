@@ -1,7 +1,7 @@
-import {projections,journal,validArchive} from './calibration.mjs';
+import {projections,journal,validArchive,checkReports,dashboard} from './calibration.mjs';
 import durations from '../.cache/durations.txt';
 import stops from '../.cache/stations.txt';
-import {stationIndex,freshState,collect,cadence,send,broadcast} from './live.mjs';
+import {connectCorridors,stationIndex,freshState,collect,cadence,send,broadcast} from './live.mjs';
 import {DurableObject} from 'cloudflare:workers';
 import catalog from '../.cache/catalog.txt';
 import {createTraffic,travelSlot} from '../.cache/shared.mjs';
@@ -11,11 +11,16 @@ export class TravelTimes extends DurableObject {
   constructor(ctx,env) {
     super(ctx,env);
     this.lines=JSON.parse(catalog).map(prepare);
+    connectCorridors(this.lines);
     this.version=this.lines[0].route.version;
     this.archive=JSON.parse(durations);
     this.journal=journal(ctx.storage.sql);
     ctx.blockConcurrencyWhile(async()=>{
-      const saved=await ctx.storage.get('calibration');
+      const sql=ctx.storage.sql;
+      sql.exec('CREATE TABLE IF NOT EXISTS accuracy (day TEXT PRIMARY KEY,version TEXT,data TEXT)');
+      sql.exec('CREATE TABLE IF NOT EXISTS models (id INTEGER PRIMARY KEY,data TEXT)');
+      const row=sql.exec('SELECT data FROM models WHERE id=1').toArray()[0];
+      const saved=row?JSON.parse(row.data):await ctx.storage.get('calibration');
       if(saved?.version===this.version && saved.dates.at(-1)>=this.archive.dates.at(-1)) this.useArchive(saved);
     });
     this.traffic=createTraffic();
@@ -53,11 +58,19 @@ export class TravelTimes extends DurableObject {
     if(request.method!=='PUT') return new Response(null,{status:405});
     const size=Number(request.headers.get('Content-Length'));
     if(!size || size>750000) return new Response(null,{status:413});
-    const data=await request.json().catch(()=>null);
-    if(!validArchive(data,this.lines,today)) return new Response(null,{status:422});
+    const body=await request.json().catch(()=>null);
+    const data=body?.archive??body;
+    const reports=body?.reports??[];
+    if(!validArchive(data,this.lines,today) || !checkReports(reports,data,this.lines)) return new Response(null,{status:422});
     return this.ctx.blockConcurrencyWhile(async()=>{
       if(data.dates.at(-1)<this.archive.dates.at(-1)) return new Response(null,{status:409});
-      await this.ctx.storage.put('calibration',data);
+      const store=this.ctx.storage;
+      store.transactionSync(()=>{
+        store.sql.exec('INSERT OR REPLACE INTO models VALUES (1,?)',JSON.stringify(data));
+        for(const r of reports) store.sql.exec('INSERT OR REPLACE INTO accuracy VALUES (?,?,?)',r.date,this.version,JSON.stringify(r));
+        const since=new Date(Date.parse(today)-30*86400000).toISOString().slice(0,10);
+        store.sql.exec('DELETE FROM accuracy WHERE day<?',since);
+      });
       this.useArchive(data);
       this.sendArchives(this.ctx.getWebSockets());
       return Response.json({updated:data.dates.at(-1)});
@@ -65,7 +78,13 @@ export class TravelTimes extends DurableObject {
   }
 
   async fetch(request) {
-    if(new URL(request.url).pathname==='/api/calibration') return this.calibration(request);
+    const path=new URL(request.url).pathname;
+    if(path==='/api/calibration') return this.calibration(request);
+    if(path==='/api/precision') {
+      const today=localTime(this.lines[0].schedule,Date.now()).date;
+      return Response.json(dashboard(this.ctx.storage.sql,this.lines,this.version,today),
+        {headers:{'Cache-Control':'private, no-store'}});
+    }
     if(request.headers.get('Upgrade')?.toLowerCase()!=='websocket') return new Response(null,{status:426});
     const [client,server]=Object.values(new WebSocketPair());
     this.ctx.acceptWebSocket(server);
@@ -78,7 +97,7 @@ export class TravelTimes extends DurableObject {
       })();
     }
     try {await this.waking} catch(error) {this.waking=null;throw error}
-    this.initial??=JSON.stringify({version:this.version,at:this.live.at,trips:this.live.trips,
+    this.initial??=JSON.stringify({version:this.version,watchTrips:true,at:this.live.at,trips:this.live.trips,
       traffic:this.live.traffic,model:this.live.model});
     send(server,this.initial);
     this.sendArchives([server]);
@@ -88,13 +107,16 @@ export class TravelTimes extends DurableObject {
   async webSocketMessage(ws,id) {
     const now=Date.now();
     const last=ws.deserializeAttachment();
-    if(typeof id!=='string' || id.length>12 || (id && !this.stations.byId.has(id))) {
-      ws.close(1008,'Arrêt inconnu');return;
+    const trip=typeof id==='string' && id.length<=128 && /^@([^/]+)\/\d{4}-\d\d-\d\d$/.exec(id);
+    // Seules les courses déjà retenues par le calendrier peuvent être priorisées.
+    if(trip ? !this.lines.some(line=>Object.hasOwn(line.route.trips,trip[1])) :
+       typeof id!=='string' || id.length>12 || (id && !this.stations.byId.has(id))) {
+      ws.close(1008,'Arrêt ou course inconnus');return;
     }
     const count=last && now-last.start<60000 ? last.count+1 : 1;
     if(count>30) {ws.close(1008,'Trop de changements');return}
     ws.serializeAttachment({day:last?.day,id,start:count===1?now:last.start,count});
-    if(!id) return;
+    if(!id || trip) return;
     const live=this.live??await this.ctx.storage.get('live');
     const board=live?.boards[id];
     if(board && now-board.at<90000) send(ws,JSON.stringify({id,board}));
@@ -117,11 +139,16 @@ export class TravelTimes extends DurableObject {
     const subscriptions=new Set(clients.map(s=>s.deserializeAttachment()?.id).filter(Boolean));
     const limit=await storage.get('retryAt');
     live.retryAt=Math.max(live.retryAt,limit||0);
-    const {changed,boards}=await collect(this.lines,this.stations,subscriptions,live,now);
+    const publishReady=({changed,boards})=>{
+      live.at=now;
+      this.initial=null;
+      broadcast(this.ctx.getWebSockets(),{version:this.version,at:now,trips:changed},boards);
+    };
+    const {changed,boards}=await collect(this.lines,this.stations,subscriptions,live,now,fetch,publishReady);
     if(live.retryAt>now && live.retryAt!==limit) await storage.put('retryAt',live.retryAt);
     const frame={version:this.version,at:now,trips:changed};
     const road=await storage.get('road');
-    if(road && road.timestamp!==live.traffic?.timestamp && now-road.timestamp<300000) {
+    if(road && (road.at??road.timestamp)!==(live.traffic?.at??live.traffic?.timestamp) && now-road.timestamp<300000) {
       frame.traffic=live.traffic=road;
     }
     if(!live.model || now-live.model.at>=600000) frame.model=live.model=await this.summary();
@@ -135,7 +162,7 @@ export class TravelTimes extends DurableObject {
     if(this.env.CALIBRATION_TOKEN?.length>=32 && bucket!==this.bucket) {
       this.bucket=bucket;
       try {
-        this.journal.write(projections(this.lines,live,this.archive,now),now,this.version);
+        this.journal.write(projections(this.lines,live,this.archive,now,true),now,this.version);
       } catch {console.warn('Échantillon de calibration indisponible')}
     }
 
@@ -154,11 +181,12 @@ export class TravelTimes extends DurableObject {
     await storage.put('meta',meta);
     let roads=meta.version===this.version ? meta.roads : [];
     roads=roads.filter(r=>now-r.at<2*3600000);
-    await this.traffic.refresh();
+    if(meta.version!==this.version || !meta.flowHistory) meta.flowHistory={};
+    await this.traffic.refresh(meta.flowHistory);
     const traffic=this.traffic.current();
-    if(traffic && traffic.timestamp>(roads.at(-1)?.at||0)) {
-      roads.push(snapshot(this.lines,traffic));
-      await storage.put('road',{roads:traffic.roads,flow:traffic.flow,timestamp:traffic.timestamp});
+    if(traffic && traffic.timestamp>=(roads.at(-1)?.at||0)) {
+      if(!roads.length || traffic.timestamp>roads.at(-1).at) roads.push(snapshot(this.lines,traffic));
+      await storage.put('road',{at:now,roads:traffic.roads,flow:traffic.flow,flowAt:traffic.flowAt,timestamp:traffic.timestamp});
     }
     meta.roads=roads;
     meta.version=this.version;
@@ -208,11 +236,14 @@ export default {
   },
   async fetch(request,env,ctx) {
     const url=new URL(request.url);
-    if(url.pathname==='/api/calibration') {
-      if(!env.CALIBRATION_TOKEN || env.CALIBRATION_TOKEN.length<32) return new Response(null,{status:404});
+    const readOnly=url.pathname==='/api/precision';
+    if(readOnly || url.pathname==='/api/calibration') {
+      const token=readOnly?env.PRECISION_TOKEN:env.CALIBRATION_TOKEN;
+      if(!token || token.length<32) return new Response(null,{status:404});
+      if(readOnly && request.method!=='GET') return new Response(null,{status:405});
       const enc=new TextEncoder();
       const actual=enc.encode(request.headers.get('Authorization')||'');
-      const expected=enc.encode('Bearer '+env.CALIBRATION_TOKEN);
+      const expected=enc.encode('Bearer '+token);
       if(actual.length!==expected.length || !crypto.subtle.timingSafeEqual(actual,expected))
         return new Response(null,{status:403});
       return collector(env).fetch(request);

@@ -367,19 +367,23 @@ test('Carte en ligne · durée habituelle du 22 et arrêt de la consultation en 
   page.setDefaultTimeout(5000);
   const now=Date.parse('2026-12-24T10:34:20Z');
   const external=[],tiles=[];
-  let requests=0,confirm;
+  let requests=0,update,boardTime=now,watch;
+  const selected=new Promise(resolve=>{watch=resolve});
   await page.clock.setFixedTime(new Date(now));
   await page.routeWebSocket('wss://carte.test/api/live',ws=>{
     requests++;
     const model={at:now,version:'20261219',slot:2,stats:{22:{'0-19':{all:[86,9]}}}};
     const packet={at:now,checked:694.33,passed:-1,boardChecked:true,changes:[2,1,...Array(30).fill(1)]};
-    ws.send(JSON.stringify({at:now,version:model.version,model,trips:{'.ojp-92-22-I.1.TA.230.j27/2026-12-24':packet}}));
-    confirm=()=>ws.send(JSON.stringify({at:now,version:model.version,trips:{
-      '.ojp-92-22-I.1.TA.230.j27/2026-12-24':{...packet,anchor:0,passed:0}
-    }}));
+    ws.send(JSON.stringify({at:now,watchTrips:true,version:model.version,model,trips:{'.ojp-92-22-I.1.TA.230.j27/2026-12-24':packet}}));
+    update=(at,anchor)=>ws.send(JSON.stringify({at,version:model.version,
+      traffic:{timestamp:at,flow:{10510:80},flowAt:{10510:at-60000},roads:[]},
+      trips:{'.ojp-92-22-I.1.TA.230.j27/2026-12-24':{
+        ...packet,at,checked:694.33+(at-now)/60000,anchor,passed:anchor
+      }}}));
     ws.onMessage(id=>{
-      if(id==='8592843') ws.send(JSON.stringify({id,board:{at:now,rows:[{
-        number:'22',destination:'Carouge GE, Rondeau',platform:'U',at:now+120000,delay:2
+      if(id.startsWith('@')) watch(id);
+      if(id==='8592843') ws.send(JSON.stringify({id,board:{at:boardTime,rows:[{
+        number:'22',destination:'Carouge GE, Rondeau',platform:'U',at:boardTime+120000,delay:2
       }]}}));
     });
   });
@@ -396,27 +400,59 @@ test('Carte en ligne · durée habituelle du 22 et arrêt de la consultation en 
   await page.waitForFunction(()=>document.getElementById('feedLabel').innerText==='Prévisions');
   await page.click('#fit');
   await page.click('.marker[title*="Sécheron, gare"]');
+  assert.equal(await Promise.race([selected,page.waitForTimeout(2000)]),'@.ojp-92-22-I.1.TA.230.j27/2026-12-24');
+  assert.match(await page.innerText('#selection'),/en attente d’une seconde lecture/);
   assert.match(await page.innerText('#selection'),/1 min 26 s sur 9 prévisions/);
   assert.match(await page.innerText('#selection'),/Durée médiane · \d+ s sur \d+ passages/);
   assert.equal(await page.innerText('.marker .vehicle-number'),'22');
-  await confirm();
+  await update(now,0);
   await page.waitForSelector('#selection .leg-progress');
-  assert.match(await page.innerText('#selection'),/Départ probable · Jardin Botanique à 11:34/);
+  assert.match(await page.innerText('#selection'),/Dernier départ probable · Jardin Botanique à 11:34/);
   assert.match(await page.innerText('#selection'),/Passage non confirmé par les TPG/);
-  assert.match(await page.innerText('#selection'),/Confiance (bonne|moyenne)/);
+  assert.match(await page.innerText('#selection'),/Confiance faible/);
+  assert.match(await page.innerText('#selection'),/Écart avec la prévision du réseau/);
+  assert.match(await page.innerText('#freshness'),/Relevé il y a 0 s/);
   assert.match(await page.innerText('#selection'),/Arrivée probable/);
-  assert.match(await page.innerText('#selection .next-call'),/Sécheron, gare\s*≈ 11:36/);
+  assert.match(await page.innerText('#selection .next-call'),/Sécheron, gare\s*11:35 – 11:38/);
   assert.match(await page.innerText('#selection'),/Voie bus/);
+  assert.match(await page.innerText('#selection'),/Trafic fluide/);
+  assert.match(await page.textContent('#roadStatus'),/1 tronçon.*fluide/);
   assert.match(await page.innerText('#rows'),/Prévisions du réseau/);
   assert.ok(tiles.length>0 && tiles.length<58);
   assert.equal(new Set(tiles).size,tiles.length);
+  await page.click('#followVehicle');
+  assert.equal(await page.getAttribute('#followVehicle','aria-pressed'),'true');
+  await page.click('#info');
+  await page.selectOption('#theme','dark');
+  await page.click('#about .close');
+  assert.equal(await page.locator('#map').evaluate(el=>getComputedStyle(el).colorScheme),'dark');
+  // La carte est encore connectée, mais le dernier départ probable reste
+  // Jardin Botanique. Elle ne doit pas repartir de Sécheron sans lecture.
+  for(const seconds of [60,120,150]) {
+    boardTime=now+seconds*1000;
+    await page.clock.setFixedTime(new Date(boardTime));
+    await update(boardTime,0);
+    await page.waitForTimeout(100);
+  }
+  await page.waitForSelector('#selection :text("Position en pause")');
+  const box=await page.locator('.marker.selected').boundingBox();
+  assert.ok(Math.abs(box.x+box.width/2-195)<2);
+  assert.equal(await page.getAttribute('#followVehicle','aria-pressed'),'true');
+  await page.locator('#map').press('ArrowRight');
+  assert.equal(await page.getAttribute('#followVehicle','aria-pressed'),'false');
+  assert.match(await page.innerText('#selection .next-call'),/Sécheron, gare/);
+  assert.doesNotMatch(await page.innerText('#selection .next-call'),/\d\d:\d\d/);
+  await update(boardTime,1);
+  await page.waitForSelector('#selection .last-call:text("Sécheron")');
+  assert.match(await page.innerText('#selection .next-call'),/Nations/);
   await page.fill('#search','Jardin Botanique');
   await page.press('#search','Enter');
   await page.waitForSelector('#rows :text("+2 min")');
   assert.match(await page.innerText('#rows'),/Quai U/);
-  await page.clock.setFixedTime(new Date(now+91000));
+  await page.clock.setFixedTime(new Date(boardTime+91000));
   await page.waitForFunction(()=>document.getElementById('positionLabel').innerText.includes('théoriques'));
   assert.doesNotMatch(await page.innerText('#rows'),/\+2 min/);
+  assert.equal(await page.locator('.marker').count(),0);
   await page.click('#info');
   await page.click('#feed');
   assert.equal(requests,1);
@@ -502,4 +538,47 @@ test('Trajet · quai depuis un arrêt, GPS refusé, navigation hors ligne sur pe
   await page.click('#back');
   assert.match(await page.innerText('#quayHint'),/Quai U/);
   assert.equal(await page.isVisible('#details'),true);
+});
+
+test('Bilan privé · connexion, 12 lignes, 30 jours et navigation sur mobile',async t=>{
+  const page=await browser.newPage({viewport:{width:320,height:740}});
+  t.after(()=>page.close());
+  const numbers='1 5 8 10 11 12 14 15 17 18 22 25'.split(' ');
+  const key='test-lecture-'.repeat(3);
+  const errors=[];
+  page.on('pageerror',err=>errors.push(err.message));
+  await page.route('**/*',route=>{
+    const request=route.request(),url=new URL(request.url());
+    if(url.origin!=='https://test.local') return route.abort();
+    if(url.pathname==='/api/precision') {
+      if(request.headers().authorization!=='Bearer '+key) return route.fulfill({status:403});
+      const days=Array.from({length:30},(_,i)=>({
+        date:new Date(Date.UTC(2026,11,1+i)).toISOString().slice(0,10),
+        lines:Object.fromEntries(numbers.map(n=>[n,{count:100,median:i+10,under:61,early:4,large:2,
+          tracked:95,missing:6,worst:[['Jardin Botanique → Perle du Lac',14,51]]}]))
+      }));
+      return route.fulfill({json:{numbers,days,today:'2026-12-31'}});
+    }
+    if(!/^\/precision\.(html|js|css)$/.test(url.pathname)) return route.abort();
+    return route.fulfill({path:'dist'+url.pathname});
+  });
+  await page.goto('https://test.local/precision.html');
+  const enter=async v=>{await page.fill('#token',v);await page.click('#login button')};
+  await enter('x'.repeat(32));
+  await page.waitForSelector('#status:text("Clé refusée")');
+  await enter(key);
+  await page.waitForSelector('#report');
+  assert.equal(await page.inputValue('#token'),'');
+  assert.equal(await page.locator('tbody tr').count(),12);
+  assert.equal(await page.locator('#chart button').count(),30);
+  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth),320);
+  await page.selectOption('#line','25');
+  await page.locator('#chart button').first().click();
+  assert.equal(await page.inputValue('#day'),'2026-12-01');
+  assert.match(await page.innerText('#stats'),/10 s.*61 %/s);
+  assert.match(await page.innerText('#worst'),/Perle du Lac/);
+  assert.equal(await page.evaluate(()=>localStorage.length+sessionStorage.length),0);
+  await page.click('#logout');
+  await page.waitForSelector('#login');
+  assert.deepEqual(errors,[]);
 });

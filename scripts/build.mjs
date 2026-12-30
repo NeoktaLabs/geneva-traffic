@@ -9,13 +9,13 @@ const output=join(root,'dist');
 const tmp=mkdtempSync(join(root,'.build-'));
 const lines=[1,5,8,10,11,12,14,15,17,18,22,25].map(n=>'data/line'+n+'.js');
 const assets=[
-  'index.html','demo.html','styles.css','live.css','journeys.js','app.js','line.js','map.js','schedule.js','realtime.js','traffic.js',
+  'index.html','precision.html','precision.js','precision.css','demo.html','styles.css','live.css','journeys.js','app.js','line.js','map.js','schedule.js','realtime.js','traffic.js',
   'history.js','motion.js','data/durations.js','data/lanes.js','stream.js','walking.js','planner.js','planner.css','data/foot.js','data/geneva.js',...lines
 ];
 try {
   mkdirSync(join(tmp,'data'));
   if(process.env.CF_PAGES) writeFileSync(join(tmp,'_routes.json'),
-    JSON.stringify({version:1,include:['/api/times','/api/live'],exclude:[]}));
+    JSON.stringify({version:1,include:['/api/times','/api/live','/api/precision'],exclude:[]}));
   for (const name of assets) {
     if(name!=='data/geneva.js') copyFileSync(join(root,name),join(tmp,name));
   }
@@ -47,7 +47,7 @@ const cache=join(root,'.cache');
 mkdirSync(cache,{recursive:true});
 const read=name=>readFileSync(join(root,name),'utf8');
 const shared=['data/lanes.js','schedule.js','realtime.js','traffic.js','history.js','motion.js','journeys.js'].map(read).join('\n');
-writeFileSync(join(cache,'shared.mjs'),shared+'\nexport {createSchedule,createRealtime,createTraffic,createJourneys,travelSlot,fillGaps,segmentHistory,motionProfile,roadMotion,trafficSnapshot,originHistory,positionQuality};\n');
+writeFileSync(join(cache,'shared.mjs'),shared+'\nexport {predictionSince,stableAnchor,createSchedule,createRealtime,createTraffic,createJourneys,travelSlot,fillGaps,segmentHistory,motionProfile,roadMotion,trafficSnapshot,originHistory,positionQuality};\n');
 const durations=read('data/durations.js');
 writeFileSync(join(cache,'durations.txt'),durations.slice(durations.indexOf('=')+1,durations.lastIndexOf(';')));
 const catalog=lines.map(file=>{

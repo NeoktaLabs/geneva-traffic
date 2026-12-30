@@ -23,6 +23,47 @@ test('SITG · état, fraîcheur, confiance et coordonnées des routes',()=>{
   assert.throws(()=>readTraffic(data,start+600000));
 });
 
+test('Fluidité relative · un seul relevé par minute et par capteur, sans pénalité de démarrage',()=>{
+  const history={};
+  const read=(minute,seconds,id=42)=>{
+    const f=feature(1);
+    Object.assign(f.attributes,{idsegment:id,dateheure:start+minute*60000,tempsparcours:seconds});
+    return readTraffic({...data,features:[f]},f.attributes.dateheure,history).flow[id];
+  };
+  for(let i=0;i<8;i++) assert.equal(read(0,60),100);
+  assert.equal(history[42].length,1);
+  for(let i=1;i<=4;i++) assert.equal(read(i,60),100);
+  assert.equal(read(5,48),80);
+  assert.equal(read(5,48),80);
+  assert.equal(read(5,48,43),100);
+  assert.equal(read(6,72),120);
+  assert.equal(read(7,60),100);
+  assert.equal(read(24,48),100);
+  assert.equal(history[43],undefined);
+});
+
+test('Mesures fluides décalées · conservation par capteur, expiration et nouveau bouchon',()=>{
+  const measure=(id,age,level=1,confidence=95)=>{
+    const f=feature(level,age,confidence);
+    Object.assign(f.attributes,{idsegment:id,tempsparcours:level===1?32:120});
+    return f;
+  };
+  const payload=readTraffic({...data,features:[
+    measure(1,60000),measure(2,0),measure(3,0,2),measure(3,60000),measure(4,0,1,30),measure(5,300000)
+  ]},start);
+  assert.deepEqual(Object.keys(payload.flow),['1','2']);
+  const t=trafficSnapshot(JSON.parse(JSON.stringify(payload)));
+  assert.equal(t.flowAt[1],start-60000);
+  assert.equal(t.roads.length,1);
+  assert.equal(t.fluid({flow:[[1,100]]}),.8);
+  assert.equal(t.fluid({tram:true,flow:[[1,100]]}),.93);
+  assert.equal(t.fresh(start+239999),t);
+  const current=t.fresh(start+240000);
+  assert.equal(current.fluid({flow:[[1,100]]}),null);
+  assert.equal(current.fluid({flow:[[2,100]]}),.8);
+  assert.equal(current.fresh(start+300000),null);
+});
+
 test('Ralentissement dans le bon sens, durée conservée et absence de double retard',()=>{
   const traffic=trafficSnapshot(readTraffic(data,start));
   const lengths=Array.from({length:41},(_,i)=>i*5);

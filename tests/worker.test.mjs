@@ -39,6 +39,32 @@ test('Worker local · déclenchement, stockage SQLite, cache et API en lecture s
   assert.equal(calls.length,2);
 });
 
+test('Worker local · les lots fluides décalés arrivent avec leur propre heure de mesure',{timeout:10000},async t=>{
+  const {catalog,service}=simulation();
+  const now=Date.now();
+  const mf=localWorker(request=>{
+    if(new URL(request.url).hostname!=='app2.ge.ch') return service(request);
+    const features=[0,60000,300000].map((age,i)=>({attributes:{
+      etat:1,idsegment:10+i,dateheure:now-age,indiceconfiance:90,tempsparcours:40,tempsparcoursfluide:'00 min 50 s'
+    }}));
+    return Response.json({spatialReference:{wkid:2056},features});
+  },catalog);
+  t.after(()=>mf.dispose());
+  await (await mf.getWorker('local')).scheduled({scheduledTime:now,cron:'* * * * *'});
+  const base=await mf.ready;
+  const socket=new WebSocket(new URL('/api/live',base).href.replace('http:','ws:'),{origin:base.origin});
+  t.after(()=>socket.terminate());
+  const traffic=await new Promise((resolve,reject)=>{
+    socket.on('error',reject);
+    socket.on('message',data=>{
+      const frame=JSON.parse(data);
+      if(frame.traffic) resolve(frame.traffic);
+    });
+  });
+  assert.deepEqual(traffic.flow,{10:80,11:80});
+  assert.deepEqual(traffic.flowAt,{10:now,11:now-60000});
+});
+
 test('Pages vers Worker · une seule collecte, vérification de l’origine et des abonnements',{timeout:12000},async t=>{
   const {catalog,calls,service}=simulation();
   const mf=localWorker(service,catalog,true);
@@ -64,7 +90,15 @@ test('Pages vers Worker · une seule collecte, vérification de l’origine et d
   const [a,b]=await Promise.all([subscribe(),subscribe()]);
   assert.equal(calls.filter(s=>s.includes('stationboard')).length,1);
   assert.ok(calls.length<=45);
-  a.send('inconnu');
+  const sample=Object.keys(catalog[0].trips)[0];
+  a.send('@'+sample+'/'+catalog[0].start);
+  a.send('8592843');
+  const board=await new Promise((resolve,reject)=>{
+    a.once('close',()=>reject(Error('Course valide refusée')));
+    a.once('message',data=>resolve(JSON.parse(data)));
+  });
+  assert.equal(board.id,'8592843');
+  a.send('@inconnu/'+catalog[0].start);
   await new Promise(resolve=>a.on('close',code=>{assert.equal(code,1008);resolve()}));
   b.close();
 });
