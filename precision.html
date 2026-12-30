@@ -27,6 +27,9 @@
 <section class="card"><h2>Erreur médiane sur 30 jours</h2>
 <p id="period"></p><div id="chart"></div><p id="reading"></p>
 </section>
+<section class="card"><h2>Précision sur sept jours</h2>
+<p id="pairedPeriod"></p><div id="paired"></div>
+</section>
 <section class="card"><h2>Tronçons les moins précis</h2><p>Par erreur médiane, à partir de trois arrivées comparées.</p><div id="worst"></div></section>
 <section class="card"><h2>Les 12 lignes ce jour-là</h2><div class="scroll">
 <table><thead><tr><th>Ligne</th><th>Arrivées</th><th>Écart médian</th><th>Sous 30 s</th><th>En avance</th><th>Absentes</th></tr></thead><tbody></tbody></table>
@@ -34,6 +37,7 @@
 <details><summary>Comment lire le bilan ?</summary>
 <p>Une seule estimation par trajet entre deux arrêts, émise au moins dix secondes avant l’arrivée estimée. L’écart est absolu, en secondes. Les écarts de plus de trois minutes comptent aussi. Le bilan mesure les heures de passage, sans mesure GPS.</p>
 <p>« En avance » indique la part des comparaisons où la simulation progressait déjà avant le départ réel du quai. Cette proportion concerne les tronçons avec une estimation exploitable. Les courses absentes sont celles jamais visibles dans la simulation de référence pendant le parcours réel, sur au moins deux relevés. Les périodes sans collecte et les rapprochements ambigus sont exclus.</p>
+<p>Sur les sept jours se terminant à la date choisie, la comparaison retient uniquement les estimations émises avant le passage réel, avec une arrivée explicitement fournie par GTFS-RT. Les trois moyennes portent sur les mêmes arrivées. Les jours sans données sont exclus.</p>
 <p>Les données arrivent après publication des archives. Un tiret signale une mesure indisponible.</p></details>
 </div>
 </main></body></html>

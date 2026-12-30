@@ -40,6 +40,22 @@ function render() {
     bar.onclick=()=>{$('day').value=d;render()};
     $('chart').append(bar);
   }
+  const days=data.days.filter(d=>d.date<=date && Date.parse(date)-Date.parse(d.date)<7*86400000)
+    .map(d=>d.lines[n].paired).filter(Boolean);
+  const totals=days.reduce((a,b)=>a.map((v,i)=>v+b[i]),Array(8).fill(0));
+  $('pairedPeriod').textContent=days.length?
+    'Erreur absolue moyenne sur les mêmes arrivées · '+days.length+' j avec relevés jusqu’au '+label(date)+'.':
+    'En attente de prévisions GTFS-RT et de passages réels comparables.';
+  $('paired').replaceChildren();
+  for(const [i,title] of [[0,'Tout le service'],[4,'Lun–ven · 6–9 h et 16–19 h']]) {
+    const count=totals[i];
+    if(!count) continue;
+    const mean=offset=>sec(Math.round(10*totals[i+offset]/count)/10);
+    const row=node('div',title+' · '+count+' arrivées');
+    row.className='row';
+    row.append(node('b','Carte '+mean(1)+' · GTFS-RT '+mean(2)+' · Horaire '+mean(3)));
+    $('paired').append(row);
+  }
   $('worst').replaceChildren();
   if(!g.worst.length) $('worst').append(node('p','Pas encore assez de comparaisons.'));
   for(const [name,count,error] of g.worst) {

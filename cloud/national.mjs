@@ -1,0 +1,114 @@
+import {decodeFeed,feedHeader,matchTrip,dayStart} from './gtfs-rt.mjs';
+
+const endpoint='https://api.opentransportdata.swiss/la/gtfs-rt';
+export async function download(token,request=fetch,signal=AbortSignal.timeout(30000)) {
+  if(!token?.trim()) throw Error('GTFS_RT_TOKEN absent du fichier .dev.vars');
+  let url=new URL(endpoint);
+  for(let n=0;n<4;n++) {
+    const headers={'User-Agent':'GenevaTransit/1.0','Content-Type':'application/octet-stream'};
+    if(url.origin===new URL(endpoint).origin)
+      headers.Authorization='Bearer '+token.trim().replace(/^Bearer\s+/i,'');
+    let res;
+    try {res=await request(url,{headers,redirect:'manual',signal})}
+    catch {throw Error('Impossible de joindre le flux GTFS-RT. Vérifier la connexion et le format du jeton.')}
+    if([301,302,303,307,308].includes(res.status)) {
+      await res.body?.cancel();
+      const next=res.headers.get('location');
+      if(!next) throw Error('Redirection sans destination');
+      url=new URL(next,url);
+      if(url.protocol!=='https:' || url.username || url.password) throw Error('Redirection refusée');
+      continue;
+    }
+    if(!res.ok) {
+      await res.body?.cancel();
+      throw Object.assign(Error('GTFS-RT HTTP '+res.status),{
+        status:res.status,retry:res.headers.get('Retry-After')
+      });
+    }
+    const chunks=[];
+    let size=0;
+    for await(const chunk of res.body) {
+      size+=chunk.length;
+      if(size>32*1024*1024) throw Error('Bulletin trop volumineux');
+      chunks.push(chunk);
+    }
+    const bytes=new Uint8Array(size);
+    let offset=0;
+    for(const chunk of chunks) {bytes.set(chunk,offset);offset+=chunk.length}
+    return bytes;
+  }
+  throw Error('Trop de redirections');
+}
+
+export function asPrediction(run,record,match) {
+  if(match.update.stops.some(s=>s.relation!==0) || run.times.length!==record.calls.length) return null;
+  const changes=run.times.map(()=>[null,null]);
+  for(const e of match.events) changes[e.index][e.field==='arrival'?0:1]=e.delay/60;
+  // Le GTFS-RT omet les arrêts dont le retard reste identique. Reporter
+  // le retard dans la projection seulement, jamais dans les observations.
+  let prev=-Infinity,carry=0;
+  const times=[];
+  for(const [i,[a,d,pickup]] of run.times.entries()) {
+    const [,stop,arr,dep]=record.calls[i];
+    if(stop!==run.pattern.ids[i] || a*60!==arr || d*60!==dep) return null;
+    const [x,y]=changes[i];
+    const start=arr+Math.round((x??y??carry)*60),end=dep+Math.round((y??x??carry)*60);
+    carry=y??x??carry;
+    if(start<prev || end<start) return null;
+    times.push([start/60,end/60,pickup]);
+    prev=end;
+  }
+  return {changes,times,platforms:[],source:'gtfs-rt'};
+}
+
+
+// L'index temporaire ne contient que les courses utiles du catalogue embarqué.
+// Les 12 lignes ont une route par numéro et des séquences commençant à 1.
+export function nationalUpdates(bytes,jobs,version,now,previous=0) {
+  const h=feedHeader(bytes),at=h.time*1000;
+  if(h.version!==version || !version) return {status:'edition'};
+  if(at<=previous) return {status:'duplicate'};
+  if(at>now+5000 || now-at>=90000) return {status:'stale'};
+  const byKey=new Map(jobs.map(job=>[job.run.id+'/'+job.run.serviceDate.replaceAll('-',''),job]));
+  const key=t=>t.id+'/'+t.day;
+  const feed=decodeFeed(bytes,t=>byKey.has(key(t)));
+  if(feed.header.time!==h.time || feed.header.version!==h.version) throw Error('En-tête ambigu');
+  const updates=new Map(),seen=new Set();
+  for(const u of feed.updates) {
+    const job=byKey.get(key(u.trip)),{run,line}=job;
+    if(seen.has(run.key)) {updates.delete(run.key);continue}
+    seen.add(run.key);
+    const routes=line.route.routes;
+    if(routes.length!==1 || line.route.version!==version) continue;
+    const route=routes[0],day=u.trip.day;
+    const record={route,dates:[day],calls:run.times.map(([a,d],i)=>[i+1,run.pattern.ids[i],a*60,d*60])};
+    const m=matchTrip(u,{version,trips:{[run.id]:record},routes:{[route]:line.route.number}},h);
+    const change=m.cancelled?{cancelled:true,source:'gtfs-rt'}:m.events?.length?asPrediction(run,record,m):null;
+    if(change) updates.set(run.key,[job,change,at,(h.time-dayStart(day))/60]);
+  }
+  return {status:'ok',at,updates};
+}
+
+export async function nationalBatch(token,request,jobs,state,now) {
+  if(!token?.trim() || !jobs.length) return;
+  const meta=state.national??={};
+  if(now<meta.next) return;
+  meta.next=now+31000;
+  try {
+    const bytes=await download(token,request,AbortSignal.timeout(4500));
+    const result=nationalUpdates(bytes,jobs,state.version,now,meta.at);
+    meta.status=result.status;
+    if(result.status==='ok') {
+      meta.at=result.at;
+      meta.count=result.updates.size;
+      return result.updates;
+    }
+  } catch(error) {
+    meta.status=error.status??'unavailable';
+    if(error.status===429) {
+      const retry=1000*Number(error.retry)||Date.parse(error.retry)-now||0;
+      meta.next=now+Math.max(120000,retry);
+    }
+    if(error.status===401 || error.status===403) meta.next=now+300000;
+  }
+}

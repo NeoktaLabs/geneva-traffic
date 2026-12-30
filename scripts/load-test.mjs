@@ -1,5 +1,5 @@
 import {readFileSync} from 'node:fs';
-import {localWorker,simulation} from './local-worker.mjs';
+import {localWorker,simulation,simulatedNational} from './local-worker.mjs';
 import WebSocket from 'ws';
 import {setTimeout as sleep} from 'node:timers/promises';
 import assert from 'node:assert/strict';
@@ -15,7 +15,10 @@ for(const route of catalog) {
     route.calendars.test='0'.repeat(extra)+route.calendars.test;
   }
 }
-const runtime=localWorker(service,catalog,false,{CALIBRATION_TOKEN:token});
+const national=process.argv.includes('--gtfs')?simulatedNational(catalog,service):null;
+const runtime=localWorker(national?.service??service,catalog,false,{
+  CALIBRATION_TOKEN:token,...(national?{GTFS_RT_TOKEN:'jeton-local'}:{})
+});
 const clients=[],errors=[];
 const stops=JSON.parse(readFileSync('.cache/stations.txt')).slice(0,10).map(s=>s.id);
 try {
@@ -46,7 +49,7 @@ try {
           frames++;
           ws.at=frame.at;
           const keys=Object.keys(frame.trips);
-          if(keys.length) ws.data=true;
+          if(keys.length && (!national || Object.values(frame.trips).some(t=>t?.source==='gtfs-rt'))) ws.data=true;
           maxTrips=Math.max(maxTrips,keys.length);
         }
       });
@@ -63,7 +66,11 @@ try {
     while(Date.now()-after<40000 && clients.some(ws=>!(ws.at>=after && ws.data && ws.board && ws.traffic && ws.archive))) await sleep(100);
     const reached=clients.filter(ws=>ws.readyState===1 && ws.at>=after && ws.data && ws.board && ws.traffic && ws.archive).length;
     console.log(JSON.stringify({count,reached,connectMs:after-start,waitMs:Date.now()-after,
-      frames,maxTrips,requests:calls.length,stations:calls.filter(c=>c.includes('stationboard')).length,errors:errors.length}));
+      frames,maxTrips,national:national?.calls.length,requests:calls.length,stations:calls.filter(c=>c.includes('stationboard')).length,errors:errors.length}));
+    if(national) {
+      assert.equal(calls.filter(c=>c.startsWith('/v1/trip')).length,0);
+      assert.ok(national.calls.length>0);
+    }
     assert.equal(reached,count);
     assert.equal(errors.length,0);
     assert.equal(calls.filter(c=>c.includes('FeatureServer')).length,1);

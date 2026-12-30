@@ -36,6 +36,60 @@ function stableAnchor(candidate,last,since,at,changes,times,checked) {
   if(candidate<0 || at-since<120000 || candidate===last) return candidate;
   return last>=0 && changes[last]?.[1] && times[last][1]<=checked ? last : -1;
 }
+// Une seule interprétation des écarts pour les pictogrammes et les tableaux.
+// Le report d'un écart omis ne doit pas devenir une observation de passage.
+function packetTimes(times,changes,direct) {
+  let carry=0;
+  return times.map(([a,d,pickup],i)=>{
+    const [x,y]=changes[i];
+    if(direct) carry=y??x??carry;
+    return [a+(x??y??carry),d+(y??x??carry),pickup];
+  });
+}
+
+// Le tableau complémentaire fournit les lignes hors carte et les changements
+// de quai. Ne jamais écraser une heure nationale ni ressusciter une annulation.
+function mergeNationalBoard(routes,live,name,now) {
+  const extra=live.board && now-live.board.at<90000?live.board:null;
+  const legacy=extra?.rows||[];
+  const covered=new Set(),rows=[];
+  let stamp=0;
+  for(const [key,p] of live.trips) {
+    if(p.source!=='gtfs-rt' || now-p.at>=90000 || p.at>now+5000) continue;
+    const id=key.slice(0,-11),date=key.slice(-10);
+    const route=routes.find(r=>Object.hasOwn(r.trips,id));
+    if(!route) continue;
+    const t=route.trips[id],ids=route.patterns[t.pattern].ids;
+    if(!ids.some(s=>route.stops[s].name===name)) continue;
+    if(p.cancelled) {covered.add(key);stamp=Math.max(stamp,p.at);continue}
+    if(p.changes?.length!==ids.length || !Number.isFinite(p.checked)) continue;
+    const changes=p.changes.map(c=>Array.isArray(c)?c:[c,c]);
+    const times=packetTimes(t.times,changes,true);
+    const midnight=p.at-Math.round(p.checked*60000);
+    let reported=false;
+    for(let i=0;i<ids.length-1;i++) {
+      reported ||= changes[i].some(v=>v!=null);
+      const stop=route.stops[ids[i]];
+      if(stop.name!==name || !t.times[i][2] || !reported) continue;
+      covered.add(key);
+      stamp=Math.max(stamp,p.at);
+      const at=midnight+Math.round(times[i][1]*60000);
+      if(at<now) continue;
+      const planned=midnight+t.times[i][1]*60000;
+      const match=legacy.find(d=>d.operator==='TPG' && d.trip?.id===id && d.trip.date===date && d.planned===planned);
+      rows.push({key,trip:{id,date},number:route.number,operator:'TPG',mode:route.mode||'Bus',
+        destination:t.headsign,at,planned,delay:(at-planned)/60000,source:p.source,
+        platform:match?.platform||p.quays?.[i]||stop.platform});
+    }
+  }
+  if(!covered.size) return extra;
+  for(const d of legacy) {
+    if(d.operator==='TPG' && covered.has(d.trip?.id+'/'+d.trip?.date)) continue;
+    if(d.at>=now-30000) rows.push(d);
+  }
+  return {at:stamp,rows:rows.sort((a,b)=>a.at-b.at).slice(0,18)};
+}
+
 function createRealtime(route,schedule,sharedPool) {
   const refresh = 30000, expiration = 90000;
   const fields = ['arrival','departure'];
@@ -102,12 +156,10 @@ function createRealtime(route,schedule,sharedPool) {
     if(packet.cancelled) return {...run,cancelled:true};
     if(packet.changes?.length!==run.times.length) return {...run,departureUncertain:true};
     const changes=packet.changes.map(c=>Array.isArray(c)?c:[c,c]);
-    const times=run.times.map(([a,d,pickup],i)=>{
-      const [x,y]=changes[i];
-      return [a+(x??y??0),d+(y??x??0),pickup];
-    });
+    const times=packetTimes(run.times,changes,packet.source==='gtfs-rt');
     const platforms=run.pattern.ids.map((id,i)=>packet.quays?.[i]||route.stops[id].platform);
     const current=apply(run,{update:{times,changes,platforms,recent:packet.recent},received:packet.at,lastPassed:packet.passed});
+    current.source=packet.source;
     current.since=packet.since;
     current.cross=packet.cross;
     current.anchor=packet.anchor;
@@ -116,7 +168,7 @@ function createRealtime(route,schedule,sharedPool) {
     const revised=changes.some((pair,i)=>pair.some((v,j)=>v!=null && v!==0 && times[i][j]<=checked));
     const due=Math.max(run.times[0][1],packet.origin??-Infinity,times[0][1]);
     const nearStart=minute-run.shift<Math.max(due+Math.max(1,run.times[1][0]-run.times[0][1]),times[1][0]);
-    if(!revised || (nearStart && (changes[0][1]==null || checked<due || due>times[0][1] || !packet.boardChecked))) {
+    if(!revised || (nearStart && (changes[0][1]==null || checked<due || due>times[0][1] || !(packet.boardChecked || packet.originReported)))) {
       current.departureUncertain=true;
     }
     return current;

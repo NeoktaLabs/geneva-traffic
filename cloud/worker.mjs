@@ -5,7 +5,7 @@ import {connectCorridors,stationIndex,freshState,collect,cadence,send,broadcast}
 import {DurableObject} from 'cloudflare:workers';
 import catalog from '../.cache/catalog.txt';
 import {createTraffic,travelSlot} from '../.cache/shared.mjs';
-import {prepare,localTime,candidate,snapshot,learn,prune,publish} from './learning.mjs';
+import {prepare,localTime,candidate,snapshot,learn,learnNational,prune,publish} from './learning.mjs';
 
 export class TravelTimes extends DurableObject {
   constructor(ctx,env) {
@@ -132,7 +132,9 @@ export class TravelTimes extends DurableObject {
     const clients=this.ctx.getWebSockets();
     if(!clients.length) {this.waking=null;return}
     // Programmer la suite avant les appels externes, même si un fournisseur échoue.
-    await storage.setAlarm(now+cadence);
+    // Trois cycles par lecture nationale, au moins 31 s entre deux appels.
+    await storage.setAlarm(now+(this.env.GTFS_RT_TOKEN?10400:cadence));
+    if(this.background) await this.background;
     const saved=this.live??await storage.get('live');
     const live=saved?.version===this.version ? saved : freshState(this.version);
     this.live=live;
@@ -144,7 +146,7 @@ export class TravelTimes extends DurableObject {
       this.initial=null;
       broadcast(this.ctx.getWebSockets(),{version:this.version,at:now,trips:changed},boards);
     };
-    const {changed,boards}=await collect(this.lines,this.stations,subscriptions,live,now,fetch,publishReady);
+    const {changed,boards}=await collect(this.lines,this.stations,subscriptions,live,now,fetch,publishReady,this.env.GTFS_RT_TOKEN);
     if(live.retryAt>now && live.retryAt!==limit) await storage.put('retryAt',live.retryAt);
     const frame={version:this.version,at:now,trips:changed};
     const road=await storage.get('road');
@@ -158,6 +160,10 @@ export class TravelTimes extends DurableObject {
     // Inclure aussi les connexions acceptées pendant les requêtes réseau.
     broadcast(this.ctx.getWebSockets(),frame,boards);
     this.sendArchives(clients);
+    this.record(live,Date.now());
+  }
+
+  record(live,now) {
     const bucket=Math.floor(now/30000);
     if(this.env.CALIBRATION_TOKEN?.length>=32 && bucket!==this.bucket) {
       this.bucket=bucket;
@@ -165,7 +171,23 @@ export class TravelTimes extends DurableObject {
         this.journal.write(projections(this.lines,live,this.archive,now,true),now,this.version);
       } catch {console.warn('Échantillon de calibration indisponible')}
     }
+  }
 
+  async backgroundFeed(now) {
+    const storage=this.ctx.storage;
+    const saved=this.live??await storage.get('live');
+    const live=this.live=saved?.version===this.version?saved:freshState(this.version);
+    // Même cadence minimale, mêmes contrôles et mêmes bulletins que pour les
+    // abonnés. Aucun appel de tableau ou de course pendant cette lecture.
+    await collect(this.lines,this.stations,new Set(),live,now,fetch,null,this.env.GTFS_RT_TOKEN,true);
+    live.at=now;
+    live.traffic=await storage.get('road');
+    if(live.traffic && now-live.traffic.timestamp>=300000) delete live.traffic;
+    if(!live.model || now-live.model.at>=600000) live.model=await this.summary();
+    this.initial=null;
+    await storage.put('live',live);
+    if(live.national?.count && now-live.national.at<90000)
+      this.record(live,Math.abs(Date.now()-now)<60000?Date.now():now);
   }
 
   async sample(now) {
@@ -191,6 +213,37 @@ export class TravelTimes extends DurableObject {
     meta.roads=roads;
     meta.version=this.version;
     await storage.put('meta',meta);
+    if(this.env.GTFS_RT_TOKEN) {
+      if(!this.ctx.getWebSockets().length) {
+        this.background=this.backgroundFeed(now);
+        try {await this.background} finally {this.background=null}
+      }
+      const live=this.live;
+      if(live?.national?.count && now-live.national.at<90000) {
+        const saved=await storage.get(this.lines.map(l=>'line-'+l.route.number));
+        const changes={};
+        for(const item of this.lines) {
+          const id='line-'+item.route.number;
+          const data=saved.get(id);
+          const model=data?.version===this.version?data:{version:this.version,seen:{},samples:{}};
+          if(model.publication>=live.national.at) continue;
+          prune(model,now);
+          learnNational(item,live,model,now,roads);
+          model.publication=live.national.at;
+          changes[id]=model;
+        }
+        if(Object.keys(changes).length) {
+          await storage.put(changes);
+          if(!live.model?.lastSample && Object.values(changes).some(d=>d.lastSample)) {
+            delete live.model;
+            this.initial=null;
+          }
+        }
+        return;
+      }
+      // Une première lecture en cours ne justifie pas un appel de secours.
+      if(!live?.national?.status) return;
+    }
     if(now<(await storage.get('retryAt')||0)) return;
     let state=await storage.get(key);
     if(state?.version!==this.version) state={version:this.version,seen:{},samples:{}};
@@ -259,9 +312,11 @@ export default {
     url.search='';
     const cached=await caches.default.match(url.href);
     if(cached) return cached;
-    const response=Response.json(await collector(env).summary(),{
-      headers:{'Cache-Control':'public, max-age=600'}
-    });
+    const model=await collector(env).summary();
+    // Au premier démarrage, deux publications suffisent pour apprendre.
+    // Ne pas masquer ces premiers résultats pendant dix minutes.
+    const ttl=env.GTFS_RT_TOKEN && !model.lastSample?30:600;
+    const response=Response.json(model,{headers:{'Cache-Control':'public, max-age='+ttl}});
     ctx.waitUntil(caches.default.put(url.href,response.clone()));
     return response;
   }

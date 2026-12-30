@@ -100,6 +100,19 @@ export function dailyReport(date,numbers,rows,forecasts,departures) {
     seen.add(key);
     const error=Math.abs(row.end-eta);
     g.errors.push(error);
+    // Un seul échantillon par arrivée, pris avant le passage réel. Les
+    // cumuls permettent de pondérer chaque arrivée de la semaine à égalité.
+    const direct=sample[7];
+    if(at<row.end && Number.isInteger(direct) && Number.isInteger(row.scheduledArrival)) {
+      const totals=g.paired??=Array(8).fill(0);
+      const peak=row.slot===1||row.slot===3;
+      for(const i of peak?[0,4]:[0]) {
+        totals[i]++;
+        totals[i+1]+=error;
+        totals[i+2]+=Math.abs(row.end-direct);
+        totals[i+3]+=Math.abs(row.end-row.scheduledArrival);
+      }
+    }
     if(at<row.start) g.early++;
     if(!g.links.has(link)) g.links.set(link,[]);
     g.links.get(link).push(error);
@@ -131,6 +144,7 @@ export function dailyReport(date,numbers,rows,forecasts,departures) {
       .map(([key,v])=>[key,v.length,median(v)]).sort((a,b)=>b[2]-a[2]).slice(0,3);
     lines[number]={count:errors.length,median:errors.length?median(errors):null,
       under:errors.filter(v=>v<30).length,early,large:errors.filter(v=>v>180).length,tracked,missing,worst};
+    if(g.paired) lines[number].paired=g.paired;
   }
   return {date,lines};
 }

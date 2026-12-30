@@ -46,16 +46,57 @@ export function learn(line,run,payload,state,now,roads) {
     const start=update.times[i][1],end=update.times[i+1][0];
     const seconds=Math.round((end-start)*60);
     if(seconds<10 || seconds>600) continue;
-    const link=run.pattern.links[i];
-    const key=travelSlot(run.serviceDate,start)+'/'+run.direction+'-'+link;
-    const mid=now+(run.shift+(start+end)/2-minutes)*minute;
-    const sample=roads.findLast(r=>r.at<=mid && mid-r.at<2*minute);
-    const slow=sample?.slow.includes(line.route.number+'-'+link) || false;
-    const series=state.samples[key]??=[];
-    series.push([now,seconds,slow]);
-    if(series.length>20) series.shift();
+    observe(line,run,i,state,now,roads,start,seconds,now+(run.shift+(start+end)/2-minutes)*minute);
     added++;
   }
+  return added;
+}
+
+function observe(line,run,i,state,now,roads,start,seconds,mid) {
+  const link=run.pattern.links[i];
+  const key=travelSlot(run.serviceDate,start)+'/'+run.direction+'-'+link;
+  const sample=roads.findLast(r=>r.at<=mid && mid-r.at<2*minute);
+  const slow=sample?.slow.includes(line.route.number+'-'+link) || false;
+  const series=state.samples[key]??=[];
+  series.push([now,seconds,slow]);
+  if(series.length>20) series.shift();
+}
+
+// Une lecture par minute sur toutes les lignes. Chaque extrémité doit être
+// explicitement renseignée et stable sur deux publications distinctes.
+// Les heures restent des prévisions. Les archives REAL servent à les vérifier.
+export function learnNational(line,live,state,now,roads) {
+  let added=0;
+  const previous=state.previous??={};
+  for(const [key,entry] of Object.entries(previous)) if(now-entry.at>150000) delete previous[key];
+  const change=(p,i,j)=>Array.isArray(p.changes[i])?p.changes[i][j]:p.changes[i];
+  for(const run of line.day||[]) {
+    const p=live.trips[run.key];
+    if(!p || p.source!=='gtfs-rt') continue;
+    if(p.cancelled) {delete previous[run.key];continue}
+    if(!p.changes || now-p.at>=90000 || p.at>now+5000 || p.checked<run.times[0][1]-2) continue;
+    const last=previous[run.key];
+    if(last?.at>=p.at) continue;
+    previous[run.key]={at:p.at,changes:p.changes};
+    if(!last || p.at-last.at>=150000 || p.at-p.since>=120000) continue;
+    const stable=(i,j)=>change(p,i,j)!=null && change(p,i,j)===change(last,i,j);
+    for(let i=0;i<run.pattern.links.length;i++) {
+      if(!stable(i,1) || !stable(i+1,0)) continue;
+      const dep=change(p,i,1),arr=change(p,i+1,0);
+      if(dep===0 && arr===0) continue;
+      const start=run.times[i][1]+dep,end=run.times[i+1][0]+arr;
+      const seconds=Math.round((end-start)*60),age=Math.round((p.checked-end)*60);
+      if(age<0 || age>180 || seconds<10 || seconds>600) continue;
+      // Le repli individuel utilise la clé de course. Une observation de
+      // l'une des deux sources interdit un second apprentissage par l'autre.
+      const key=run.key+'#'+i;
+      if(state.seen[key] || (state.seen[run.key] && !state.seen[run.key+'#direct'])) continue;
+      state.seen[key]=state.seen[run.key]=state.seen[run.key+'#direct']=now;
+      observe(line,run,i,state,now,roads,start,seconds,p.at-(age+seconds/2)*1000);
+      added++;
+    }
+  }
+  if(added) state.lastSample=now;
   return added;
 }
 

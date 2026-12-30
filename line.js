@@ -57,6 +57,10 @@
   }
   function delta(n) {
     if(n==null) return 'Horaire';
+    if(!Number.isInteger(n)) {
+      const seconds=Math.round(Math.abs(n)*60);
+      return (n>0?'+':'−')+(seconds>=60?Math.floor(seconds/60)+' min ':'')+(seconds%60)+' s';
+    }
     const value=Math.round(n);
     return value===0?'Prévu':(value>0?'+':'−')+Math.abs(value)+' min';
   }
@@ -275,8 +279,9 @@
   async function refreshBoard(stop) {
     if(stream) {
       const live=stream.tick(online(),stop.id);
-      board=live.board?.rows||null;
-      boardAt=live.board?.at||0;
+      const result=mergeNationalBoard(routes,live,stop.name,Date.now());
+      board=result?.rows||null;
+      boardAt=result?.at||0;
       return;
     }
     if(!online() || loading || Date.now()-boardAt<30000) return;
@@ -409,8 +414,9 @@
     }
     if(choice?.stop) {
       if(live) {
-        board=live.board?.rows||null;
-        boardAt=live.board?.at||0;
+        const result=mergeNationalBoard(routes,live,choice.stop.name,now);
+        board=result?.rows||null;
+        boardAt=result?.at||0;
       } else refreshBoard(choice.stop);
     }
     // Alterner la priorité entre lignes quand la limite de requêtes est atteinte.
@@ -422,7 +428,7 @@
     for(const r of ordered) {
       const state=sharedLive ? {runs:r.planned.map(run=>r.shared(run,live.trips.get(run.key),minute,now))} :
         enabled && !stream ? r.feed.read(r.planned,minute,'',online(),requireEstimate,choice?.key) : {runs:r.planned};
-      r.runs=model?.stats[r.number] ? state.runs.map(run=>run.begin<=minute && minute<run.finish ?
+      r.runs=model?.stats[r.number] ? state.runs.map(run=>run.source!=='gtfs-rt' && run.begin<=minute && minute<run.finish ?
         fillGaps(r,run,roads,model) : run) : state.runs;
       pending ||= state.loading;
       if(document.hidden || interrupted || (fallback && live.connecting)) continue;

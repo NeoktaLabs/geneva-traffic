@@ -29,7 +29,12 @@ export function projections(lines,live,archive,now,monitor=false) {
       if(eta-at<10) continue;
       const rows=byDate.get(run.serviceDate)||[];
       const link=run.direction+'-'+run.pattern.links[i];
-      rows.push([line.route.number,link,Math.round(run.times[i][1]*60),at,eta,pos.profile.correction,pos.profile.slot]);
+      const sample=[line.route.number,link,Math.round(run.times[i][1]*60),at,eta,pos.profile.correction,pos.profile.slot];
+      // Même arrêt et même bulletin que la carte. Exclure les retards
+      // propagés et les réponses de secours du comparatif GTFS-RT.
+      if(packet.source==='gtfs-rt' && current.changes[i+1]?.[0]!=null)
+        sample.push(Math.round(current.times[i+1][0]*60));
+      rows.push(sample);
       byDate.set(run.serviceDate,rows);
     }
   }
@@ -115,9 +120,15 @@ export function checkReports(reports,archive,lines) {
     seen.add(report.date);
     for(const {route} of lines) {
       const g=report.lines[route.number];
-      if(!g || Object.keys(g).length!==8 || ![g.count,g.under,g.early,g.large,g.tracked,g.missing].every(count) ||
+      if(!g || Object.keys(g).length!==(g.paired?9:8) || ![g.count,g.under,g.early,g.large,g.tracked,g.missing].every(count) ||
         g.under+g.large>g.count || g.early>g.count || g.missing>g.tracked ||
         (g.count?!duration(g.median):g.median!==null) || !Array.isArray(g.worst) || g.worst.length>3) return false;
+      if(g.paired) {
+        const a=g.paired;
+        if(!Array.isArray(a)||a.length!==8||!count(a[0])||a[0]>g.count||!count(a[4])||a[4]>a[0]||
+           a.some(x=>!Number.isSafeInteger(x)||x<0)||
+           [1,2,3].some(i=>a[i]>a[0]*172800 || a[i+4]>a[i] || a[i+4]>a[4]*172800)) return false;
+      }
       for(const row of g.worst) {
         if(!Array.isArray(row) || row.length!==3 || typeof row[0]!=='string' || !/^[01]-\d{1,6}$/.test(row[0]) ||
           !route.segments[Number(row[0].slice(2))] || !count(row[1]) || row[1]<3 || row[1]>g.count || !duration(row[2])) return false;

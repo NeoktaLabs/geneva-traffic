@@ -559,7 +559,7 @@ test('Bilan privé · connexion, 12 lignes, 30 jours et navigation sur mobile',a
       const days=Array.from({length:30},(_,i)=>({
         date:new Date(Date.UTC(2026,11,1+i)).toISOString().slice(0,10),
         lines:Object.fromEntries(numbers.map(n=>[n,{count:100,median:i+10,under:61,early:4,large:2,
-          tracked:95,missing:6,worst:[['Jardin Botanique → Perle du Lac',14,51]]}]))
+          tracked:95,missing:6,paired:i?[10,110,160,450,4,48,68,200]:undefined,worst:[['Jardin Botanique → Perle du Lac',14,51]]}]))
       }));
       return route.fulfill({json:{numbers,days,today:'2026-12-31'}});
     }
@@ -577,7 +577,9 @@ test('Bilan privé · connexion, 12 lignes, 30 jours et navigation sur mobile',a
   assert.equal(await page.locator('#chart button').count(),30);
   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth),320);
   await page.selectOption('#line','25');
+  assert.match(await page.innerText('#paired'),/70 arrivées.*Carte 11 s.*GTFS-RT 16 s.*Horaire 45 s.*28 arrivées/s);
   await page.locator('#chart button').first().click();
+  assert.match(await page.innerText('#pairedPeriod'),/En attente/);
   assert.equal(await page.inputValue('#day'),'2026-12-01');
   assert.match(await page.innerText('#stats'),/10 s.*61 %/s);
   assert.match(await page.innerText('#worst'),/Perle du Lac/);
@@ -585,4 +587,38 @@ test('Bilan privé · connexion, 12 lignes, 30 jours et navigation sur mobile',a
   await page.click('#logout');
   await page.waitForSelector('#login');
   assert.deepEqual(errors,[]);
+});
+
+test('Arrêt du 22 · le GTFS-RT donne les secondes et le tableau complémentaire le quai',async t=>{
+  const page=await browser.newPage({viewport:{width:320,height:680},permissions:[]});
+  t.after(()=>page.close());
+  page.setDefaultTimeout(5000);
+  const now=Date.parse('2026-12-24T10:32:05Z');
+  const id='.ojp-92-22-I.1.TA.230.j27',date='2026-12-24',key=id+'/'+date;
+  await page.clock.setFixedTime(new Date(now));
+  await page.routeWebSocket('wss://carte.test/api/live',ws=>{
+    ws.send(JSON.stringify({at:now,version:'20261219',trips:{[key]:{
+      source:'gtfs-rt',at:now,checked:692+5/60,originReported:true,changes:Array(32).fill(.7)
+    }}}));
+    ws.onMessage(stop=>{
+      if(stop!=='8592843') return;
+      ws.send(JSON.stringify({id:stop,board:{at:now,rows:[{trip:{id,date},operator:'TPG',
+        number:'22',platform:'V',destination:'Carouge GE, Rondeau',planned:now-5000,at:now+115000,delay:2}]}}));
+    });
+  });
+  await page.route(/^https:/,route=>{
+    const url=new URL(route.request().url());
+    if(url.host!=='carte.test') return route.abort();
+    return route.fulfill({path:'dist'+(url.pathname==='/'?'/index.html':url.pathname)});
+  });
+  await page.goto('https://carte.test/?ligne=25');
+  await page.fill('#search','Jardin Botanique');
+  await page.press('#search','Enter');
+  await page.waitForSelector('#rows :text("Quai V")');
+  const text=await page.innerText('#rows');
+  assert.match(text,/11:32/);
+  assert.match(text,/\+42 s/);
+  assert.doesNotMatch(text,/11:34|\+2 min/);
+  assert.equal(await page.locator('#rows .board-row').count(),1);
+  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth),320);
 });

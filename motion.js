@@ -18,7 +18,7 @@ function originTimeline(route,run,m,archive) {
   if(m>=start+window || run.anchor>=0 || run.lastPassed>=0) return null;
   const delay=run.changes?.[0]?.[1];
   if(run.changes?.some((pair,i)=>i>0 && pair.some((v,j)=>v && run.times[i][j]<=m))) return null;
-  if(delay && (delay<0 || !Number.isInteger(start) || m>=start+.5)) return null;
+  if(delay && (run.source==='gtfs-rt' || delay<0 || !Number.isInteger(start) || m>=start+.5)) return null;
   const prior=originHistory(route,run,archive);
   // Une seule prévision tardive, arrondie à la minute, peut encore être
   // révisée. Attendre au plus un cycle, sans cumuler les deux retards.
@@ -63,10 +63,12 @@ function roadMotion(route,run,m,traffic,model,archive,previous) {
   const continuous=previous?.anchor===anchor && previous.stamp===stamp &&
     previous.at<=now && now-previous.at<90;
   const origin=anchor===0 && Number.isFinite(run.since) ? originHistory(route,run,archive) : null;
-  const rounded=!!origin && stamp%60===0 && origin[3]>=90;
+  // Le flux national peut donner exactement :00 même avec une résolution de 6 s.
+  const minuteOnly=run.source!=='gtfs-rt' && stamp%60===0;
+  const rounded=!!origin && minuteOnly && origin[3]>=90;
   // Ne jamais anticiper le départ publié. Limiter l'ajustement aux
   // estimations à la minute, pour les terminus avec historiques précis.
-  const shift=origin && stamp%60===0 && !rounded && run.changes[0][1]>0 ?
+  const shift=origin && minuteOnly && !rounded && run.changes[0][1]>0 ?
     Math.max(0,Math.min(20,Math.round((origin[0]-run.changes[0][1]*60)*.5))) : 0;
   let depart=continuous?previous.depart:stamp+shift;
   // Le dernier départ probable sert de repère, pas de limite de parcours.
@@ -138,6 +140,7 @@ function motionProfile(route,run,traffic,model,archive) {
   if(!run.changes || run.cancelled || run.departureUncertain) return null;
   const line=archive?.version===route.version ? archive?.stats?.[route.number] : null;
   const times=run.times.map(([a,d])=>[Math.round(a*60),Math.round(d*60)]);
+  const precise=run.source==='gtfs-rt';
   const profiles=[];
   for(let i=0;i<times.length-1;i++) {
     const link=run.pattern.links[i],segment=route.segments[link];
@@ -169,7 +172,7 @@ function motionProfile(route,run,traffic,model,archive) {
     const beforeTraffic=seconds;
     if(factor>1 && !learned?.slow && scheduled<=normal)
       seconds=Math.max(seconds,normal*(1+Math.min(.3,(factor-1)*.4)));
-    const fluid=segment.source===route.number && factor===1 && !learned?.slow && arrival%60===0 &&
+    const fluid=!precise && segment.source===route.number && factor===1 && !learned?.slow && arrival%60===0 &&
       run.changes[i+1][0]!=null && run.changes[i][1]!=null ? traffic?.fluid?.(segment) : null;
     if(fluid!=null) seconds*=1+.5*(fluid-1);
     const duration=Math.max(10,Math.round(seconds));
@@ -177,14 +180,14 @@ function motionProfile(route,run,traffic,model,archive) {
     // Une arrivée ou un départ avec secondes explicites reste prioritaire.
     // Garder aussi les heures interpolées entre deux bornes connues.
     let at=arrival;
-    if(arrival%60===0 && run.changes[i+1][0]!=null && run.changes[i][1]!=null) {
+    if(!precise && arrival%60===0 && run.changes[i+1][0]!=null && run.changes[i][1]!=null) {
       const weight=scheduled===0 ? .85 : .42;
       const delta=Math.round((start+duration-arrival)*weight);
       at=arrival+Math.max(-27,Math.min(27,delta));
     }
     let leave=departure;
     if(i+1===times.length-1) leave=at;
-    else if(departure%60===0 && departure===arrival && base?.[2]!=null && run.changes[i+1][1]!=null) {
+    else if(!precise && departure%60===0 && departure===arrival && base?.[2]!=null && run.changes[i+1][1]!=null) {
       leave=departure+Math.max(-20,Math.min(28,Math.round((at+base[2]-departure)*.65)));
     }
     // Après deux lectures concordantes, privilégier l'heure du dernier
@@ -192,13 +195,13 @@ function motionProfile(route,run,traffic,model,archive) {
     const anchor=i+1===run.lastPassed && scheduled>0;
     if(anchor && departure===arrival) leave=departure;
     if(departure%60!==0 || departure>arrival || anchor) at=Math.min(at,departure);
-    if(arrival%60===0 && departure%60===0 && !anchor) at=Math.max(start+1,at);
+    if(!precise && arrival%60===0 && departure%60===0 && !anchor) at=Math.max(start+1,at);
     leave=Math.max(at,leave);
     times[i+1]=[at,leave];
   }
   // Deux arrêts dans la même minute doivent rester accessibles dans l'ordre.
   // Remonter la séquence si une heure à la seconde borne le tronçon suivant.
-  for(let i=times.length-2;i>0;i--) {
+  for(let i=times.length-2;!precise && i>0;i--) {
     const rawGap=Math.round((run.times[i+1][0]-run.times[i][1])*60);
     const minimum=rawGap>0 ? Math.min(rawGap,10) : 10;
     const limit=times[i+1][0]-minimum;

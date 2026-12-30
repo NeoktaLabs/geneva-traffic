@@ -2,17 +2,20 @@
 // par Miniflare, sans accès au réseau public ni compte Cloudflare.
 import {Miniflare,Response,convertV4MiniflareOptions} from 'miniflare';
 import {readFileSync} from 'node:fs';
+import {bulletin} from '../tests/fixtures/gtfs-feed.mjs';
 import {createSchedule} from '../.cache/shared.mjs';
 
 export function localWorker(service,catalog,pages=false,bindings={}) {
   const modules={
-    'cloud/worker.mjs':'esm','cloud/calibration.mjs':'esm','.cache/durations.txt':'text','cloud/learning.mjs':'esm','cloud/live.mjs':'esm',
+    'cloud/worker.mjs':'esm','cloud/national.mjs':'esm','cloud/gtfs-rt.mjs':'esm','node_modules/pbf/index.js':'esm','cloud/calibration.mjs':'esm','.cache/durations.txt':'text','cloud/learning.mjs':'esm','cloud/live.mjs':'esm',
     '.cache/stations.txt':'text','.cache/shared.mjs':'esm','.cache/catalog.txt':'text'
   };
   const workers=[{name:'local',compatibilityDate:'2026-12-17',
       modules:Object.entries(modules).map(([path,type])=>({
         type:type==='text'?'Text':'ESModule',path,
-        contents:catalog && path==='.cache/catalog.txt'?JSON.stringify(catalog):readFileSync(path,'utf8')
+        contents:catalog && path==='.cache/catalog.txt'?JSON.stringify(catalog):
+          path==='cloud/gtfs-rt.mjs'?readFileSync(path,'utf8').replace("from 'pbf'","from '../node_modules/pbf/index.js'"):
+          readFileSync(path,'utf8')
       })),
       bindings,
       durableObjects:{TIMES:{className:'TravelTimes',useSQLite:true}},
@@ -69,4 +72,21 @@ export function simulation() {
     return new Response(null,{status:503});
   };
   return {catalog,calls,service};
+}
+
+// Une seule publication synthétique suisse pour les 115 courses de simulation().
+export function simulatedNational(catalog,other) {
+  const calls=[];
+  const trips=catalog.flatMap(route=>Object.entries(route.trips).map(([id,t])=>({
+    id,day:new Date(Date.parse(route.start)+route.calendars.test.indexOf('1')*86400000)
+      .toISOString().slice(0,10).replaceAll('-',''),
+    route:route.routes[0],
+    stops:route.patterns[t.pattern].ids.map((key,i)=>[i+1,key,42]).filter(([seq])=>seq!==2)
+  })));
+  return {calls,service(request) {
+    const url=new URL(request.url);
+    if(url.hostname!=='api.opentransportdata.swiss') return other(request);
+    calls.push({at:Date.now(),authorized:request.headers.get('Authorization')==='Bearer jeton-local'});
+    return new Response(bulletin(Math.floor(Date.now()/1000)-3,catalog[0].version,trips));
+  }};
 }

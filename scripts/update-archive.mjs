@@ -37,15 +37,40 @@ async function download(url,date) {
   if(status!==0 || found.size!==lines.size) throw Error('Archive incomplète '+date);
   renameSync(file,path(date));
 }
-export async function update(worker=null,html=null) {
+function available(html) {
   html??=execFileSync('curl',[...curl,'https://data.opentransportdata.swiss/en/dataset/ist-daten-v2'],{encoding:'utf8',maxBuffer:8*1024*1024});
   const links=new Map();
   for(const [,url,date] of html.matchAll(/href="(https:\/\/data\.opentransportdata\.swiss\/dataset\/[\da-f-]+\/resource\/[\da-f-]+\/download\/(\d{4}-\d\d-\d\d)_istdaten\.csv)"/gi)) {
     if(date>=catalog[0].start && date<=catalog[0].end) links.set(date,url);
   }
+  return links;
+}
+
+export async function dayArchive(date) {
+  if(!existsSync(path(date))) {
+    const url=available().get(date);
+    if(!url) return null;
+    await download(url,date);
+  }
+  return path(date);
+}
+
+export async function update(worker=null,html=null) {
+  const links=available(html);
   const dates=[...links.keys()].sort();
   const latest=dates.at(-1);
   if(!latest) throw Error('Aucune archive compatible avec cette édition GTFS');
+  // Lors d'une mise à jour locale, solder les comparaisons dès la parution
+  // des archives. Les paires de prévisions ne quittent jamais cette machine.
+  if(!worker && existsSync('.cache/gtfs-pairs.jsonl')) {
+    const pairs=readFileSync('.cache/gtfs-pairs.jsonl','utf8').trim().split('\n');
+    const pending=new Set(pairs.filter(Boolean).flatMap(row=>JSON.parse(row).map(p=>p.day)));
+    for(const date of pending) {
+      if(!links.has(date) || existsSync('.cache/gtfs-comparison-'+date+'.json')) continue;
+      await download(links.get(date),date);
+      execFileSync(process.execPath,['scripts/gtfs-accuracy.mjs',date],{stdio:'inherit'});
+    }
+  }
   const saved=JSON.parse(readFileSync('data/durations.js','utf8').split('=')[1].split(';')[0]);
   if(!worker && saved.version===catalog[0].version && saved.dates.at(-1)>=latest) {
     console.log('Données déjà à jour',latest);
