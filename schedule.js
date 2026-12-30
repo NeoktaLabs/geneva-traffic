@@ -73,28 +73,17 @@ function createSchedule(route) {
     if(origin && (origin.hold || m<origin.times[0][1])) return null;
     const live=!origin && archive && roadMotion(route,run,m,traffic,model,archive,previous);
     if(live?.ended) return null;
-    // À la première lecture, placer le pictogramme au dernier arrêt corrigé
-    // déjà échu à la réception. L'horloge seule ne change jamais ce repère.
-    let initial=-1;
-    if(archive && run.changes && !live && (run.received!=null || run.anchor!=null)) {
-      if(!run.firstReading || !Number.isFinite(run.checked)) return null;
-      for(let j=0;j<run.pattern.links.length;j++) {
-        const dep=run.times[j][1];
-        if(dep>Math.min(m,run.checked)) break;
-        if(run.changes[j][1] && (initial<0 || dep>run.times[initial][1])) initial=j;
-      }
-      if(initial<0 || m-run.times[initial][1]>4) return null;
-    }
-    const provisional=initial>=0;
+    // Entre deux repères exploitables, utiliser les heures ajustées du
+    // dernier relevé. Le contrôle du départ et de la fraîcheur reste en amont.
     const motion=origin || (!live && archive && motionProfile(route,run,traffic,model,archive));
     const timeline=motion?.times||run.times;
-    const next = provisional?initial+1:live?.next??timeline.findIndex(([arrival])=>arrival>m);
+    const next = live?.next??timeline.findIndex(([arrival])=>arrival>m);
     if(next<=0) return null;
     const depart=live?.depart??timeline[next-1][1],arrive=live?.arrive??timeline[next][0];
     const profile=live?.profile??motion?.profiles?.[next-1];
     const segment=segments[run.pattern.links[next-1]];
     const {path,lengths}=segment;
-    const progress=provisional?0:Math.max(0,(m-depart)/(arrive-depart));
+    const progress=Math.max(0,(m-depart)/(arrive-depart));
     const linear=progress*lengths.at(-1);
     const typical=model && travelSlot(run.serviceDate,depart)===model.slot ?
       segmentHistory(route,run,next-1,traffic,model.stats[route.number]) : null;
@@ -127,7 +116,7 @@ function createSchedule(route) {
     while (from>0 && lengths[from]>d-24) from--;
     while (to<path.length-1 && lengths[to]<d+24) to++;
     const bearing=Math.atan2(path[to][1]-path[from][1],path[to][0]-path[from][0]);
-    return {run,next,xy,pathIndex:i,arrive,provisional,prior:origin?.prior,bearing,typical,profile,live,waiting:m<depart,trafficAdjusted};
+    return {run,next,xy,pathIndex:i,arrive,prior:origin?.prior,bearing,typical,profile,live,waiting:m<depart,trafficAdjusted};
   }
   function departures(runs,name,minute) {
     const result = [];

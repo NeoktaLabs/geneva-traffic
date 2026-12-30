@@ -29,10 +29,13 @@ test('Le mouvement part du dernier départ probable et ignore les horaires suiva
   run.times[2]=[615,615,0];
   run.finish=615;
   assert.deepEqual(at(30).xy,initial.xy);
-  assert.equal(at(65).live.held,true);
+  assert.ok(at(65).waiting);
   assert.equal(at(65).xy[0],200);
-  assert.equal(at(105).xy[0],200);
-  assert.equal(at(105).next,1);
+  const moving=at(105,null,at(65).live.state);
+  assert.equal(moving.next,2);
+  assert.equal(moving.xy[0],300);
+  assert.equal(moving.live.anchor,0);
+  assert.equal(at(135),null);
   run.anchor=1;
   run.times[1]=[602,602+10/60,1];
   assert.equal(at(70).xy[0],200);
@@ -86,32 +89,54 @@ test('Circulation fluide · mesures fraîches, bon identifiant et confiance suff
   assert.throws(()=>read(300000,90,4));
 });
 
-test('Le calcul routier refuse les passages futurs, trop anciens et les retards nuls',()=>{
+test('Le calcul routier refuse les passages futurs et les retards nuls et termine la course',()=>{
   const {route,run}=example();
   const project=m=>roadMotion(route,run,m,null,null,archive);
   assert.equal(project(600.99),null);
-  assert.equal(project(605.1),null);
+  assert.ok(project(605.1).ended);
   run.changes[0][1]=0;
   assert.equal(project(601),null);
 });
 
-test('Retour au retard nul · aucune progression sur un départ purement théorique',()=>{
+test('Le retour à zéro conserve une estimation sans inventer de départ probable',()=>{
   const {run,at}=example();
-  run.times[1]=[602,602,1];
   run.changes[1]=[0,0];
   run.anchor=-1;
   run.lastPassed=1;
-  assert.equal(at(65),null);
+  const v=at(85);
+  assert.equal(v.live,null);
+  assert.equal(v.next,2);
+  assert.ok(at(90).xy[0]>v.xy[0]);
   run.anchor=0;
-  const v=at(65);
-  assert.ok(v.live.held);
-  assert.equal(v.xy[0],200);
-  assert.equal(at(115,jam(),v.live.state).xy[0],200);
-  run.changes[0][1]=0;
-  assert.equal(at(65),null);
+  const moving=at(95);
+  assert.equal(moving.live.anchor,0);
+  assert.equal(moving.next,2);
+  assert.ok(moving.xy[0]>200);
+  run.departureUncertain=true;
+  assert.equal(at(95),null);
 });
 
-test('Douze lignes dans les deux sens · aucun franchissement sans départ probable suivant',()=>{
+test('Une nouvelle lecture recale la position vers l’avant ou l’arrière, même sur le même tronçon',()=>{
+  const {run,at}=example();
+  const moving=at(90);
+  assert.equal(moving.next,2);
+  run.anchor=1;
+  run.checked=602.5;
+  const ahead=at(90,null,moving.live.state);
+  assert.equal(ahead.xy[0],300);
+  assert.ok(ahead.xy[0]>moving.xy[0]);
+  run.times[1][1]=602+25/60;
+  const delayed=at(90,null,ahead.live.state);
+  assert.ok(delayed.xy[0]>200 && delayed.xy[0]<moving.xy[0]);
+  assert.deepEqual(delayed.xy,at(90).xy);
+  run.anchor=0;
+  run.times[0][1]=602;
+  const previous=at(90,null,delayed.live.state);
+  assert.equal(previous.next,1);
+  assert.equal(previous.xy[0],100);
+});
+
+test('Douze lignes dans les deux sens · le véhicule repart après le temps au quai et se recale au prochain relevé',()=>{
   const routes=JSON.parse(readFileSync('.cache/catalog.txt'));
   const history=JSON.parse(readFileSync('.cache/durations.txt'));
   for(const route of routes) {
@@ -120,19 +145,27 @@ test('Douze lignes dans les deux sens · aucun franchissement sans départ proba
       const trip=schedule.day('2026-12-24',direction).find(r=>!r.shift && r.pattern.links.length>5);
       const run={...trip,changes:trip.times.map(()=>[1,1]),times:trip.times.map(([a,b])=>[a+1,b+1]),
         begin:trip.begin+1,finish:trip.finish+1,anchor:0,checked:trip.begin+1};
-      const at=sec=>schedule.locate(run,run.begin+sec/60,null,null,history);
+      const at=(sec,previous)=>schedule.locate(run,run.begin+sec/60,null,null,history,previous?.live.state);
       const first=at(1);
       assert.equal(first.next,1);
-      const stop=at(239);
-      assert.equal(stop.next,1);
-      if(stop.live.held) assert.deepEqual(stop.xy,route.stops[run.pattern.coords[1]].xy);
-      assert.equal(at(241),null);
+      const arrival=first.profile.duration;
+      const dwell=first.profile.base?.[2]??15;
+      const stop=at(arrival+.1);
+      assert.equal(stop.next,2);
+      if(dwell>0) assert.ok(stop.waiting);
+      const after=at(arrival+dwell+3,stop);
+      assert.equal(after.next,2);
+      assert.equal(after.live.anchor,0);
+      assert.ok(after.live.d>0);
+      const a=at(239),b=at(241,a);
+      assert.ok(b.next>=a.next);
+      assert.ok(b.next>a.next || b.live.d>=a.live.d);
       run.anchor=1;
       const next=run.times[1][1];
       run.checked=next-.1;
-      assert.equal(schedule.locate(run,next+.2,null,null,history),null);
+      assert.ok(!schedule.locate(run,next+.2,null,null,history)?.live);
       run.checked=next+.1;
-      assert.equal(schedule.locate(run,next+.2,null,null,history).next,2);
+      assert.equal(schedule.locate(run,next+.1,null,null,history).live.anchor,1);
     }
   }
 });

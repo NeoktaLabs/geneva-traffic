@@ -375,10 +375,10 @@ test('Carte en ligne · durée habituelle du 22 et arrêt de la consultation en 
     const model={at:now,version:'20261219',slot:2,stats:{22:{'0-19':{all:[86,9]}}}};
     const packet={at:now,checked:694.33,passed:-1,boardChecked:true,changes:[2,1,...Array(30).fill(1)]};
     ws.send(JSON.stringify({at:now,watchTrips:true,version:model.version,model,trips:{'.ojp-92-22-I.1.TA.230.j27/2026-12-24':packet}}));
-    update=(at,anchor)=>ws.send(JSON.stringify({at,version:model.version,
+    update=(at,anchor,delay=1)=>ws.send(JSON.stringify({at,version:model.version,
       traffic:{timestamp:at,flow:{10510:80},flowAt:{10510:at-60000},roads:[]},
       trips:{'.ojp-92-22-I.1.TA.230.j27/2026-12-24':{
-        ...packet,at,checked:694.33+(at-now)/60000,anchor,passed:anchor
+        ...packet,at,changes:[2,...Array(31).fill(delay)],checked:694.33+(at-now)/60000,anchor,passed:anchor
       }}}));
     ws.onMessage(id=>{
       if(id.startsWith('@')) watch(id);
@@ -401,7 +401,7 @@ test('Carte en ligne · durée habituelle du 22 et arrêt de la consultation en 
   await page.click('#fit');
   await page.click('.marker[title*="Sécheron, gare"]');
   assert.equal(await Promise.race([selected,page.waitForTimeout(2000)]),'@.ojp-92-22-I.1.TA.230.j27/2026-12-24');
-  assert.match(await page.innerText('#selection'),/en attente d’une seconde lecture/);
+  assert.doesNotMatch(await page.innerText('#selection'),/Position en pause|Dernier départ probable/);
   assert.match(await page.innerText('#selection'),/1 min 26 s sur 9 prévisions/);
   assert.match(await page.innerText('#selection'),/Durée médiane · \d+ s sur \d+ passages/);
   assert.equal(await page.innerText('.marker .vehicle-number'),'22');
@@ -426,24 +426,28 @@ test('Carte en ligne · durée habituelle du 22 et arrêt de la consultation en 
   await page.selectOption('#theme','dark');
   await page.click('#about .close');
   assert.equal(await page.locator('#map').evaluate(el=>getComputedStyle(el).colorScheme),'dark');
-  // La carte est encore connectée, mais le dernier départ probable reste
-  // Jardin Botanique. Elle ne doit pas repartir de Sécheron sans lecture.
+  // Le 22 repart de Sécheron sans prétendre qu'un passage a été observé.
   for(const seconds of [60,120,150]) {
     boardTime=now+seconds*1000;
     await page.clock.setFixedTime(new Date(boardTime));
     await update(boardTime,0);
     await page.waitForTimeout(100);
   }
-  await page.waitForSelector('#selection :text("Position en pause")');
+  await page.waitForSelector('#selection .next-call strong:text("Nations")');
+  assert.match(await page.innerText('#selection .last-call'),/Jardin Botanique/);
+  assert.doesNotMatch(await page.innerText('#selection'),/Position en pause/);
   const box=await page.locator('.marker.selected').boundingBox();
   assert.ok(Math.abs(box.x+box.width/2-195)<2);
   assert.equal(await page.getAttribute('#followVehicle','aria-pressed'),'true');
   await page.locator('#map').press('ArrowRight');
   assert.equal(await page.getAttribute('#followVehicle','aria-pressed'),'false');
-  assert.match(await page.innerText('#selection .next-call'),/Sécheron, gare/);
-  assert.doesNotMatch(await page.innerText('#selection .next-call'),/\d\d:\d\d/);
+  assert.match(await page.innerText('#selection .next-call'),/\d\d:\d\d/);
   await update(boardTime,1);
   await page.waitForSelector('#selection .last-call:text("Sécheron")');
+  // Départ probable plus tôt que simulé, puis révision avec une minute de retard.
+  assert.match(await page.innerText('#selection .next-call'),/Appia/);
+  await update(boardTime,1,2);
+  await page.waitForSelector('#selection .last-call:text("11:36")');
   assert.match(await page.innerText('#selection .next-call'),/Nations/);
   await page.fill('#search','Jardin Botanique');
   await page.press('#search','Enter');

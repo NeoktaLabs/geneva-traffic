@@ -198,16 +198,13 @@
     const names=i=>short(route.stops[run.pattern.ids[i]].name);
     const range=el('div',null,'segment');
     range.style.setProperty('--color',route.color);
-    const held=bus.live?.held;
-    const last=bus.live?.anchor;
+    const last=bus.live?.anchor??run.anchor;
     const past=last>=0 && last<next && run.times[last][1]+run.shift<=minute;
     if(past) {
       const start=run.times[last][1]+run.shift;
       const seconds=Math.round(start*60)%60;
       const stamp=time(start)+(seconds?':'+String(seconds).padStart(2,'0'):'');
       range.append(el('small','Dernier départ probable · '+names(last)+' à '+stamp,'last-call'));
-    } else if(bus.provisional) {
-      range.append(el('small','Départ à vérifier · '+names(next-1),'last-call'));
     } else {
       range.append(el('small',(waiting?'Arrêt estimé':'Tronçon estimé')+' · '+names(next-1),'last-call'));
     }
@@ -229,14 +226,10 @@
     const stamp=time(when/60)+(when%60?':'+String(when%60).padStart(2,'0'):'');
     const call=el('div',null,'next-call');
     const estimate=level==='faible'?time(from)+' – '+time(to):(run.changes?'≈ ':'')+stamp;
-    call.append(el('strong',names(next)));
-    const paused=held || bus.provisional;
-    if(!paused) call.append(el('b',estimate));
-    const label=held?'Limite de l’estimation':bus.provisional?'Prochain arrêt':bus.prior?'Arrivée estimée':
-      run.changes?'Arrivée probable':'Arrivée théorique';
-    const status=held?'Position en pause · en attente d’un nouveau départ probable':
-      bus.provisional?'Position en pause · en attente d’une seconde lecture':'Confiance '+level+' · position estimée';
-    range.append(el('small',label+(paused || level==='faible'?'':' · '+eta),'arrival-label'),call,
+    call.append(el('strong',names(next)),el('b',estimate));
+    const label=bus.prior?'Arrivée estimée':run.changes?'Arrivée probable':'Arrivée théorique';
+    const status='Confiance '+level+' · position estimée';
+    range.append(el('small',label+(level==='faible'?'':' · '+eta),'arrival-label'),call,
       el('small',status,'confidence'));
     if(bus.prior) range.append(el('small','Départ ajusté de +'+bus.prior[0]+' s selon '+bus.prior[1]+' départs observés.'));
     if(bus.profile?.feedback) range.append(el('small','Estimation ajustée sur '+bus.profile.feedback[1]+' arrivées comparées.'));
@@ -275,8 +268,7 @@
         {stop:stations.get(stop.name),mode:route.mode||'Bus',number:route.number,destination:run.headsign,key:run.key});
     }
     const adjusted=run.changes?.[next-1][1] || run.changes?.[next][0];
-    $('note').textContent=bus.prior?'Départ estimé selon les archives. Les heures du tableau restent théoriques.':held?
-      'Le véhicule peut encore être en approche. Son arrivée à cet arrêt reste incertaine.':bus.live?
+    $('note').textContent=bus.prior?'Départ estimé selon les archives. Les heures du tableau restent théoriques.':bus.live?
       'Position simulée depuis le dernier départ probable. Les prévisions du réseau peuvent différer.':run.interpolated?'Heures manquantes estimées à partir des durées habituelles.':adjusted?'Prévisions reçues à '+clock.now(run.received).slice(11)+' · Position approximative.':
       bus.profile?.base?'Position estimée avec les durées observées.':'Position estimée selon l’horaire théorique sur ce tronçon.';
   }
@@ -482,7 +474,7 @@
       b.setAttribute('aria-pressed',String(choice?.key===run.key));
       b.style.setProperty('--heading',bearing+'rad');
       b.style.setProperty('--radius',(18+12*Math.max(0,Math.sin(bearing))**5)+'px');
-      const arrival=bus.live?.held?' · Position en pause':bus.live?' vers '+time(bus.live.arrive+run.shift)+' · Arrivée simulée':
+      const arrival=bus.live?' vers '+time(bus.live.arrive+run.shift)+' · Arrivée simulée':
         ' à '+time(run.times[next][0]+run.shift)+' · '+delta(run.changes?.[next][0]);
       b.title=(route.mode||'Bus')+' '+route.number+' vers '+short(run.headsign)+' · '+short(route.stops[run.pattern.ids[next]].name)+arrival;
       b.setAttribute('aria-label',b.title+' · Confiance '+bus.quality.level);

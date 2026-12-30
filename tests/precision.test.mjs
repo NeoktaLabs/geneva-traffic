@@ -41,7 +41,7 @@ test('Départs · jour de la semaine, terminus, créneau et précision observée
   assert.equal(at(21,{...current,recent:{0:60},cross:{0:180}}).profile.cross,undefined);
 });
 
-test('Fraîcheur · une prévision gelée ne fait pas franchir un arrêt, révision et retrait',()=>{
+test('Fraîcheur · une prévision gelée ne crée pas de nouveau repère probable, révision et retrait',()=>{
   assert.equal(predictionSince([1,2],[1,2],140000,1000),1000);
   assert.equal(predictionSince([1,3],[1,2],140000,1000),140000);
   const args=[[[1,1],[2,2]],[[10,10],[11,11]],12];

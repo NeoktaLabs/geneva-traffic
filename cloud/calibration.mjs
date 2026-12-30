@@ -23,7 +23,7 @@ export function projections(lines,live,archive,now,monitor=false) {
         const origin=run.direction+'-'+run.pattern.ids[0].split(':')[3];
         coverage.get(run.serviceDate).push([line.route.number,origin,Math.round(run.times[0][1]*60)].join('/'));
       }
-      if(!pos?.live || pos.waiting || pos.live.held || pos.next-1!==packet.anchor || now-packet.at>=30000) continue;
+      if(!pos?.live || pos.waiting || pos.next-1!==packet.anchor || now-packet.at>=30000) continue;
       const i=pos.next-1;
       const at=Math.round((minute-run.shift)*60),eta=Math.round(pos.arrive*60);
       if(eta-at<10) continue;

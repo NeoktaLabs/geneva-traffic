@@ -36,8 +36,8 @@ function positionQuality(bus,minute,now) {
   const elapsed=anchored?(minute-run.shift-run.times[live.anchor][1])*60:Infinity;
   const spread=profile?.feedback?.[2]??profile?.base?.[3]??45;
   const unchanged=(now-(run.since??run.received))/1000;
-  const weak=unchanged>=120 || profile?.conflict || !run.changes || !Number.isFinite(age) || age<0 || age>=65 || live?.held || bus.provisional ||
-    (live && !anchored) || prior || spread>75;
+  const weak=unchanged>=120 || profile?.conflict || !run.changes || !Number.isFinite(age) || age<0 || age>=65 ||
+    !anchored || elapsed>240 || prior || spread>75;
   const strong=!weak && unchanged<65 && !profile?.rounded && anchored && elapsed<=100 && age<45 && spread<=35 &&
     profile?.base?.[1]>=12 && !bus.waiting;
   const level=weak?'faible':strong?'bonne':'moyenne';
@@ -56,73 +56,80 @@ function roadMotion(route,run,m,traffic,model,archive,previous) {
   const anchor=run.anchor??run.lastPassed;
   if(!(anchor>=0 && anchor<run.pattern.links.length) || !run.changes[anchor][1]) return null;
   const stamp=run.times[anchor][1]*60;
-  if(stamp>now || now-stamp>240 || stamp>run.checked*60) return null;
+  // La fraîcheur dépend de la collecte. L'âge du départ ne doit pas
+  // faire sauter la position vers un autre horaire en pleine course.
+  if(stamp>now || stamp>run.checked*60) return null;
   const line=archive?.version===route.version ? archive.stats[route.number] : null;
   const continuous=previous?.anchor===anchor && previous.stamp===stamp &&
     previous.at<=now && now-previous.at<90;
-  const i=anchor;
-  const origin=i===0 && Number.isFinite(run.since) ? originHistory(route,run,archive) : null;
+  const origin=anchor===0 && Number.isFinite(run.since) ? originHistory(route,run,archive) : null;
   const rounded=!!origin && stamp%60===0 && origin[3]>=90;
   // Ne jamais anticiper le départ publié. Limiter l'ajustement aux
   // estimations à la minute, pour les terminus avec historiques précis.
   const shift=origin && stamp%60===0 && !rounded && run.changes[0][1]>0 ?
     Math.max(0,Math.min(20,Math.round((origin[0]-run.changes[0][1]*60)*.5))) : 0;
   let depart=continuous?previous.depart:stamp+shift;
-  const link=run.pattern.links[i],segment=route.segments[link];
-  const key=run.direction+'-'+link,slot=travelSlot(run.serviceDate,depart/60);
-  const base=line?.[slot]?.[key]||line?.all?.[key];
-  const learned=model?.slot===slot?segmentHistory(route,run,i,traffic,model.stats[route.number]):null;
-  const recent=run.recent?.[i];
-  const length=segment.lengths.at(-1);
-  // Sans historique, vitesse urbaine indicative, hors arrêt.
-  const normal=base?.[0]??(learned?learned.minutes*60:Math.max(10,length/(segment.tram?7:6)));
-  const roads=segment.source===route.number?traffic:null;
-  const factor=roads?.factor(segment)??1;
-  const fluid=factor===1 ? roads?.fluid?.(segment) : null;
-  const cross=run.cross?.[i];
-  // Ne pas compter les mêmes courses deux fois. Les autres lignes aident
-  // surtout quand il n'y a pas encore cinq courses sur la ligne choisie.
-  const trend=recent>=10 && recent<=600 ? normal+.45*(recent-normal) :
-    cross>=10 && cross<=600 ? normal+.3*(Math.max(normal*.5,Math.min(normal*2,cross))-normal) : normal;
-  const typical=learned?.slow?learned.minutes*60:0;
-  // Le trafic routier, les passages récents et les données de ralentissement
-  // sont des estimations concurrentes d'un même retard.
-  const free=Math.max(10,Math.min(normal,trend));
-  const rawDuration=Math.max(10,Math.round(fluid!=null ?
-    trend*(1+.5*(fluid-1)) : Math.max(trend,typical,free*(1+.8*(factor-1)))));
-  const errors=archive?.version===route.version && archive.errors?.[route.number];
-  const feedback=errors?.[slot]?.[key]||errors?.all?.[key];
-  const duration=Math.max(10,rawDuration+(feedback?.[0]??0));
-  const distance=f=>{
-    // Vitesse trapézoïdale, quatre secondes au plus à chaque extrémité.
-    const ramp=Math.min(.15,4/duration);
-    const area=1-ramp;
-    const part=f<ramp?f*f/(2*ramp):f>1-ramp?area-(1-f)**2/(2*ramp):f-ramp/2;
-    return roads?roads.distance(segment,part/area,free,duration):length*part/area;
-  };
-  // À la réception d'une nouvelle carte du trafic, le temps déjà roulé
-  // reste acquis. Repartir de la distance atteinte avec le nouveau profil.
-  if(continuous && !previous.held && previous.distance>0 &&
-     (previous.roads!==roads || previous.duration!==duration || previous.free!==free)) {
-    let lo=0,hi=1;
-    for(let k=0;k<16;k++) {
-      const f=(lo+hi)/2;
-      if(distance(f)<previous.distance) lo=f;
-      else hi=f;
+  // Le dernier départ probable sert de repère, pas de limite de parcours.
+  // Un nouveau repère ou une heure révisée annule l'extrapolation précédente.
+  for(let i=continuous?previous.index:anchor;i<run.pattern.links.length;i++) {
+    const link=run.pattern.links[i],segment=route.segments[link];
+    const key=run.direction+'-'+link,slot=travelSlot(run.serviceDate,depart/60);
+    const base=line?.[slot]?.[key]||line?.all?.[key];
+    const learned=model?.slot===slot?segmentHistory(route,run,i,traffic,model.stats[route.number]):null;
+    const recent=run.recent?.[i];
+    const length=segment.lengths.at(-1);
+    // Sans historique, vitesse urbaine indicative, hors arrêt.
+    const normal=base?.[0]??(learned?learned.minutes*60:Math.max(10,length/(segment.tram?7:6)));
+    const roads=segment.source===route.number?traffic:null;
+    const factor=roads?.factor(segment)??1;
+    const fluid=factor===1 ? roads?.fluid?.(segment) : null;
+    const cross=run.cross?.[i];
+    // Ne pas compter les mêmes courses deux fois. Les autres lignes aident
+    // surtout quand il n'y a pas encore cinq courses sur la ligne choisie.
+    const trend=recent>=10 && recent<=600 ? normal+.45*(recent-normal) :
+      cross>=10 && cross<=600 ? normal+.3*(Math.max(normal*.5,Math.min(normal*2,cross))-normal) : normal;
+    const typical=learned?.slow?learned.minutes*60:0;
+    // Le trafic routier, les passages récents et les données de ralentissement
+    // sont des estimations concurrentes d'un même retard.
+    const free=Math.max(10,Math.min(normal,trend));
+    const rawDuration=Math.max(10,Math.round(fluid!=null ?
+      trend*(1+.5*(fluid-1)) : Math.max(trend,typical,free*(1+.8*(factor-1)))));
+    const errors=i===anchor && archive?.version===route.version && archive.errors?.[route.number];
+    const feedback=errors?.[slot]?.[key]||errors?.all?.[key];
+    const duration=Math.max(10,rawDuration+(feedback?.[0]??0));
+    const distance=f=>{
+      // Vitesse trapézoïdale, quatre secondes au plus à chaque extrémité.
+      const ramp=Math.min(.15,4/duration);
+      const area=1-ramp;
+      const part=f<ramp?f*f/(2*ramp):f>1-ramp?area-(1-f)**2/(2*ramp):f-ramp/2;
+      return roads?roads.distance(segment,part/area,free,duration):length*part/area;
+    };
+    // À la réception d'une nouvelle carte du trafic, le temps déjà roulé
+    // reste acquis. Repartir de la distance atteinte avec le nouveau profil.
+    if(continuous && previous.index===i && previous.distance>0 &&
+       (previous.roads!==roads || previous.duration!==duration || previous.free!==free)) {
+      let lo=0,hi=1;
+      for(let k=0;k<16;k++) {
+        const f=(lo+hi)/2;
+        if(distance(f)<previous.distance) lo=f;
+        else hi=f;
+      }
+      depart=previous.at-hi*duration;
     }
-    depart=previous.at-hi*duration;
+    const eta=depart+duration;
+    if(now<eta) {
+      const d=distance(Math.max(0,(now-depart)/duration));
+      const conflict=run.changes[i+1]?.[0]!=null && Math.abs(run.times[i+1][0]*60-eta)>75;
+      const profile={base,recent,cross:recent?undefined:cross,rounded,shift:i===anchor?shift:0,
+        conflict,normal,duration,feedback,correction:duration-rawDuration,slot,
+        traffic:factor>1,fluid:fluid!=null,reserved:segment.reserved||0};
+      return {next:i+1,depart:depart/60,arrive:eta/60,profile,d,anchor,
+        state:{anchor,stamp,index:i,depart,distance:d,at:now,duration,free,roads}};
+    }
+    // Temps de montée et descente observé au quai, en secondes.
+    depart=eta+(base?.[2]??15);
   }
-  const eta=depart+duration;
-  // Un temps de parcours écoulé n'est pas un départ au quai suivant.
-  // Même une nouvelle mesure de trafic ne peut libérer cette attente.
-  const held=now>=eta || (continuous && previous.held);
-  if(held && i+1===run.times.length-1 && now-eta>=60) return {ended:true};
-  const d=held?length:distance(Math.max(0,(now-depart)/duration));
-  const conflict=run.changes[i+1]?.[0]!=null && Math.abs(run.times[i+1][0]*60-eta)>75;
-  const profile={base,recent,cross:recent?undefined:cross,rounded,shift,conflict,normal,duration,feedback,correction:duration-rawDuration,slot,
-    traffic:factor>1,fluid:fluid!=null,reserved:segment.reserved||0};
-  return {next:i+1,depart:depart/60,arrive:eta/60,profile,d,anchor,held,
-    state:{anchor,stamp,depart,distance:d,at:now,duration,free,roads,held}};
+  return {ended:true};
 }
 
 // Les horaires publics restent intacts. Seuls les instants de passage utilisés

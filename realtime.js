@@ -112,7 +112,6 @@ function createRealtime(route,schedule,sharedPool) {
     current.cross=packet.cross;
     current.anchor=packet.anchor;
     current.checked=packet.checked;
-    current.firstReading=packet.firstReading??(packet.anchor==null);
     const checked=Math.min(minute-run.shift,packet.checked);
     const revised=changes.some((pair,i)=>pair.some((v,j)=>v!=null && v!==0 && times[i][j]<=checked));
     const due=Math.max(run.times[0][1],packet.origin??-Infinity,times[0][1]);
@@ -128,7 +127,7 @@ function createRealtime(route,schedule,sharedPool) {
     if (!update) return run;
     if (update.cancelled) return {...run,cancelled:true,received:entry.received};
     return {...run,...update,received:entry.received,since:entry.since,lastPassed:entry.lastPassed,anchor:entry.anchor,
-      checked:entry.requestedMinute,firstReading:entry.firstReading,
+      checked:entry.requestedMinute,
       begin:run.shift+update.times[0][1],finish:run.shift+update.times.at(-1)[0]};
   }
 
@@ -185,9 +184,9 @@ function createRealtime(route,schedule,sharedPool) {
         // Un passage reste probable. Comparer deux lectures de la même course
         // et retirer ce repère dès qu'une heure est repoussée dans le futur.
         const previous=entry.update;
-        entry.firstReading=!previous?.times || clock()-entry.received>=expiration;
+        const firstReading=!previous?.times || clock()-entry.received>=expiration;
         const last=entry.anchor;
-        entry.since=predictionSince(update?.changes,entry.firstReading?null:previous.changes,clock(),entry.since);
+        entry.since=predictionSince(update?.changes,firstReading?null:previous.changes,clock(),entry.since);
         entry.lastPassed=-1;
         entry.anchor=-1;
         if(previous?.times && update?.times && clock()-entry.received<expiration &&

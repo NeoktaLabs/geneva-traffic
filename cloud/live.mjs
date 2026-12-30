@@ -69,7 +69,7 @@ function pack(line,run,update,old,at,checked,board) {
   const since=predictionSince(compact,old?.changes,at,old?.since??old?.at);
   anchor=stableAnchor(anchor,old?.anchor,since,at,changes,times,checked);
   const origin=board && line.originAt(run,board.rows);
-  return {at,checked,passed,anchor,firstReading:!old?.changes,origin:origin??old?.origin,boardChecked:!!board||old?.boardChecked,
+  return {at,checked,passed,anchor,origin:origin??old?.origin,boardChecked:!!board||old?.boardChecked,
     end:times.at(-1)[0],changes:compact,since,
     quays:Object.keys(quays).length?quays:undefined};
 }
