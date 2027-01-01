@@ -9,6 +9,41 @@ function remainingLinks(bus) {
   });
 }
 
+// Passer par les sommets de la polyligne, même au franchissement d'un
+// quai. Une correction en arrière ou un saut de plusieurs secondes se
+// dessine directement, sans simuler un trajet à travers les immeubles.
+function vehicleFrames(previous,bus,scale) {
+  if(!previous || previous.run.key!==bus.run.key || previous.run.pattern!==bus.run.pattern ||
+    bus.next<previous.next || bus.next>previous.next+1) return null;
+  const points=[previous.xy];
+  for(let i=previous.next;i<=bus.next;i++) {
+    const {path}=bus.route.segments[bus.run.pattern.links[i-1]];
+    const start=i===previous.next?previous.pathIndex:0;
+    const end=i===bus.next?bus.pathIndex:path.length;
+    if(end<start || end-start>50) return null;
+    points.push(...path.slice(start,end));
+  }
+  if(bus.next===previous.next && bus.pathIndex===previous.pathIndex) {
+    const {path}=bus.route.segments[bus.run.pattern.links[bus.next-1]];
+    const a=path[bus.pathIndex-1];
+    if(Math.hypot(bus.xy[0]-a[0],bus.xy[1]-a[1])<Math.hypot(previous.xy[0]-a[0],previous.xy[1]-a[1])) return null;
+  }
+  points.push(bus.xy);
+  let length=0;
+  const frames=[];
+  for(const [i,[x,y]] of points.entries()) {
+    if(i) {
+      const distance=Math.hypot(x-points[i-1][0],y-points[i-1][1]);
+      if(!distance) continue;
+      length+=distance;
+    }
+    frames.push({x:(x-bus.xy[0])*scale,y:(y-bus.xy[1])*scale,offset:length});
+  }
+  if(length*scale<.1 || length>32) return null;
+  for(const frame of frames) frame.offset/=length;
+  return frames;
+}
+
 function stationLinks(routes,name) {
   const links=[],stops=new Set();
   for(const route of routes) {
@@ -253,6 +288,20 @@ function createMap(root, selectStop, short, selectQuay) {
         }
       }
     }
+    if(!preview && highlighted) {
+      const {run,next,route,pathIndex,xy}=highlighted;
+      ctx.globalAlpha=.23;
+      ctx.lineWidth=3/scale;
+      ctx.strokeStyle=route.color;
+      for(let i=0;i<next;i++) {
+        const {path}=route.segments[run.pattern.links[i]];
+        ctx.beginPath();
+        const end=i===next-1?pathIndex:path.length;
+        for(let j=0;j<end;j++) ctx.lineTo(...path[j]);
+        if(i===next-1) ctx.lineTo(...xy);
+        ctx.stroke();
+      }
+    }
     if(preview) drawPreview();
     else for (const {path,approx,color,offsets} of links) {
       ctx.beginPath();
@@ -319,6 +368,18 @@ function createMap(root, selectStop, short, selectQuay) {
     }
   }
   const reduced=matchMedia('(prefers-reduced-motion: reduce)');
+  let cameraMotion=null;
+  function glide(node,frames,sign=1) {
+    return node.animate(frames.map(({x,y,offset})=>({
+      translate:(x*sign)+'px '+(y*sign)+'px',offset
+    })),{duration:980,easing:'linear'});
+  }
+  function stopTracking() {
+    if(!trackingVehicle) return;
+    trackingVehicle=false;
+    cameraMotion?.cancel();
+    highlighted?.button.motion?.cancel();
+  }
   const hubs=geneva.stations.filter(s=>['Genève, gare Cornavin','Genève, Bel-Air','Genève, Rive','Genève, Nations'].includes(s.name));
   const overview=()=>allLines && !selected && !highlighted && scale<.14;
   function placeVehicles(animate=false) {
@@ -343,7 +404,7 @@ function createMap(root, selectStop, short, selectQuay) {
       const muted=highlighted?v!==highlighted:colors?.size>0 && !colors.has(v.route.color);
       button.classList.toggle('muted',muted);
       button.hidden=u<0 || t<0 || u>width || t>height;
-      if(button.hidden) continue;
+      if(button.hidden) {button.lastPosition=null;continue}
       // À petite échelle, les voisins immédiats se partagent une pastille.
       if(badge) {
         const group=groups.find(g=>Math.hypot(u-g.x,t-g.y)<19);
@@ -385,15 +446,17 @@ function createMap(root, selectStop, short, selectQuay) {
       button.style.setProperty('--anchor-y',-dy+'px');
       button.style.setProperty('--leader',Math.hypot(dx,dy)+'px');
       button.style.setProperty('--angle',Math.atan2(-dy,-dx)+'rad');
-      const x=parseFloat(button.style.left)-u-dx,y=parseFloat(button.style.top)-t-dy;
-      const step=Math.hypot(x,y);
-      if(step>0) {
+      const canMove=!muted && !dx && !dy && !badge && !trackingVehicle;
+      const last=button.lastPosition;
+      if(last && (!canMove || last.cx!==cx || last.cy!==cy || last.scale!==scale ||
+        last.bus.xy[0]!==v.xy[0] || last.bus.xy[1]!==v.xy[1])) {
         button.motion?.cancel();
-        if(animate && !reduced.matches && step<22 && !muted && !dx && !dy) {
-          button.motion=button.animate([{translate:x+'px '+y+'px'},{translate:'0 0'}],
-            {duration:800,easing:'linear'});
+        if(animate && canMove && !reduced.matches && last.cx===cx && last.cy===cy && last.scale===scale) {
+          const frames=vehicleFrames(last.bus,v,scale);
+          if(frames) button.motion=glide(button,frames);
         }
       }
+      button.lastPosition=canMove?{bus:v,cx,cy,scale}:null;
       button.style.left=u+dx+'px';
       button.style.top=t+dy+'px';
     }
@@ -531,7 +594,11 @@ function createMap(root, selectStop, short, selectQuay) {
     base=Math.max(.025,width/(last.x+size-first.x),height/(last.y+size-first.y));
     if(scale) {
       scale=Math.max(minScale(),scale);
-      if(preview) fitPreview();else draw();
+      if(preview) fitPreview();
+      else {
+        if(trackingVehicle && highlighted) center(highlighted.xy);
+        draw();
+      }
     }
   }
   function manualView() {
@@ -603,7 +670,12 @@ function createMap(root, selectStop, short, selectQuay) {
   resize();
   new ResizeObserver(resize).observe(root);
   matchMedia('(prefers-color-scheme: dark)').addEventListener('change',()=>{theme();draw()});
-  return {setRoutes,fit,focus,showPreview,
+  return {setRoutes,fit,focus,showPreview,stopTracking,
+    track(bus) {
+      trackingVehicle=true;
+      bus.button.motion?.cancel();
+      focus(bus.xy,.65);
+    },
     reframe() {
       if(preview) {
         if(follow && position) focus(position);
@@ -630,6 +702,7 @@ function createMap(root, selectStop, short, selectQuay) {
       requestDraw();
     },
     highlight(stop,routes=[]) {
+      stopTracking();
       highlighted=null;
       this.updateStopLinks(stop,routes);
       if(!links.length) scale=Math.max(scale,base);
@@ -662,6 +735,8 @@ function createMap(root, selectStop, short, selectQuay) {
     },
     update(list,key,tracking=false) {
       const changedCount=vehicles.length!==list.length;
+      if(!tracking) stopTracking();
+      const previous=highlighted;
       trackingVehicle=tracking;
       vehicles=list;
       if(preview) return;
@@ -675,8 +750,21 @@ function createMap(root, selectStop, short, selectQuay) {
         requestDraw();
       }
       if(tracking && bus) {
+        const oldX=cx,oldY=cy;
         center(bus.xy);
-        requestDraw();
+        if(cx!==oldX || cy!==oldY) {
+          cameraMotion?.cancel();
+          bus.button.motion?.cancel();
+          const frames=!reduced.matches && vehicleFrames(previous,bus,scale);
+          // Déplacer le fond et compenser sur le véhicule pour le garder
+          // centré sans redessiner toutes les tuiles à chaque image.
+          if(frames && Math.abs((oldX-cx)*scale-frames[0].x)<.1 &&
+            Math.abs((oldY-cy)*scale-frames[0].y)<.1 && Math.hypot(frames[0].x,frames[0].y)<24) {
+            cameraMotion=glide(root,frames,-1);
+            bus.button.motion=glide(bus.button,frames);
+          }
+          requestDraw();
+        } else placeVehicles();
       } else placeVehicles(true);
     },
     locate(xy,explicit) {

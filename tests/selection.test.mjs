@@ -4,7 +4,7 @@ import {readFileSync} from 'node:fs';
 import {runInNewContext} from 'node:vm';
 import {createSchedule} from '../.cache/shared.mjs';
 
-const {remainingLinks,stationLinks}=runInNewContext(readFileSync('map.js','utf8')+'\n({remainingLinks,stationLinks})');
+const {remainingLinks,stationLinks,vehicleFrames}=runInNewContext(readFileSync('map.js','utf8')+'\n({remainingLinks,stationLinks,vehicleFrames})');
 const routes=JSON.parse(readFileSync('.cache/catalog.txt'));
 for(const r of routes) {
   r.color=r.number;
@@ -113,4 +113,21 @@ test('Catalogue web · restitution exacte des horaires, tracés et arrêts des d
     assert.deepEqual(new Set(entry.stops),new Set(Object.values(expected.stops).map(s=>s.name)));
   }
   assert.ok(total<readFileSync('.cache/catalog.txt').length*.65);
+});
+
+test('Animation · préserver les virages, les arrêts et la vitesse le long du tracé',()=>{
+  const route={segments:[{path:[[0,0],[8,0],[8,10]]},{path:[[8,10],[8,60]]}]};
+  const run={key:'bus',pattern:{links:[0,1]}};
+  const at=(xy,pathIndex,next=1)=>({route,run,xy,pathIndex,next});
+  const a=at([3,0],1),b=at([8,5],2),c=at([8,13],1,2);
+  const frames=vehicleFrames(a,b,2);
+  assert.deepEqual(JSON.parse(JSON.stringify(frames)),[
+    {x:-10,y:-10,offset:0},{x:0,y:-10,offset:.5},{x:0,y:0,offset:1}
+  ]);
+  assert.equal(vehicleFrames(b,c,1)[1].offset,5/8);
+  assert.equal(vehicleFrames(c,b,1),null);
+  assert.equal(vehicleFrames(b,a,1),null);
+  assert.equal(vehicleFrames(a,at([2,0],1),1),null);
+  assert.equal(vehicleFrames(a,at([8,55],1,2),1),null);
+  assert.equal(vehicleFrames(a,a,1),null);
 });

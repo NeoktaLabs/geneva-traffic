@@ -11,7 +11,7 @@ function client() {
     send(id){this.watched=id}
     close(){this.onclose()}
   }
-  const open=runInNewContext(readFileSync('stream.js','utf8')+'\ncreateLiveStream',{
+  const open=runInNewContext(readFileSync('realtime.js','utf8')+'\n'+readFileSync('stream.js','utf8')+'\ncreateLiveStream',{
     WebSocket:Socket,URL,location:{href:'https://carte.test/'},Date:{now:()=>now},document:{hidden:false}
   });
   const stream=open('1');
@@ -64,4 +64,15 @@ test('Direct · reconnexion après perte du réseau et synchronisation du premie
   sockets[1].onmessage({data:'invalide'});
   receive({trips:{c:{at:now+20000}}});
   assert.ok(tick().available);
+});
+
+test('Le navigateur accepte le changement de source sans rajeunir le bulletin',()=>{
+  const {now,receive,tick,advance}=client();
+  receive({trips:{a:{at:now}}});
+  receive({trips:{a:{at:now-25000,source:'gtfs-rt'}}});
+  receive({trips:{a:{at:now}}});
+  assert.equal(tick().trips.get('a').at,now-25000);
+  advance(36000);
+  receive({trips:{a:{at:now+36000}}});
+  assert.equal(tick().trips.get('a').at,now+36000);
 });

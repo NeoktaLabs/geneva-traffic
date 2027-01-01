@@ -73,20 +73,43 @@ export function nationalUpdates(bytes,jobs,version,now,previous=0) {
   const key=t=>t.id+'/'+t.day;
   const feed=decodeFeed(bytes,t=>byKey.has(key(t)));
   if(feed.header.time!==h.time || feed.header.version!==h.version) throw Error('En-tête ambigu');
-  const updates=new Map(),seen=new Set();
+  const minutes=new Map();
+  function serviceMinute(day) {
+    if(!minutes.has(day)) minutes.set(day,(h.time-dayStart(day))/60);
+    return minutes.get(day);
+  }
+  const updates=new Map(),seen=new Set(),rejected=new Map();
   for(const u of feed.updates) {
     const job=byKey.get(key(u.trip)),{run,line}=job;
-    if(seen.has(run.key)) {updates.delete(run.key);continue}
+    if(seen.has(run.key)) {updates.delete(run.key);rejected.set(run.key,'duplicate');continue}
     seen.add(run.key);
     const routes=line.route.routes;
-    if(routes.length!==1 || line.route.version!==version) continue;
+    if(routes.length!==1 || line.route.version!==version) {rejected.set(run.key,'edition');continue}
     const route=routes[0],day=u.trip.day;
     const record={route,dates:[day],calls:run.times.map(([a,d],i)=>[i+1,run.pattern.ids[i],a*60,d*60])};
     const m=matchTrip(u,{version,trips:{[run.id]:record},routes:{[route]:line.route.number}},h);
+    // Un arrêt encore à venir selon l'horaire ne peut servir de repère
+    // déjà franchi depuis plus de cinq minutes. Laisser le secours vérifier
+    // la course entière pour éviter de propager ce retard aux arrêts omis.
+    if(m.events?.some(e=>e.planned>h.time && e.time<h.time-300)) {
+      rejected.set(run.key,'early');
+      continue;
+    }
     const change=m.cancelled?{cancelled:true,source:'gtfs-rt'}:m.events?.length?asPrediction(run,record,m):null;
-    if(change) updates.set(run.key,[job,change,at,(h.time-dayStart(day))/60]);
+    if(change) updates.set(run.key,[job,change,at,serviceMinute(day)]);
+    else rejected.set(run.key,m.reason||(!m.events?.length?'empty':
+      u.stops.some(s=>s.relation!==0)?'stopStatus':'times'));
   }
-  return {status:'ok',at,updates};
+  // Uniquement les courses prévues en service, sans identifiant individuel.
+  const byLine={};
+  for(const {line,run} of jobs) {
+    const minute=serviceMinute(run.serviceDate.replaceAll('-',''))+run.shift;
+    if(minute<run.begin || minute>=run.finish) continue;
+    const counts=byLine[line.route.number]??={};
+    const reason=updates.has(run.key)?'accepted':rejected.get(run.key)||'absent';
+    counts[reason]=(counts[reason]||0)+1;
+  }
+  return {status:'ok',at,updates,byLine};
 }
 
 export async function nationalBatch(token,request,jobs,state,now) {
@@ -101,6 +124,7 @@ export async function nationalBatch(token,request,jobs,state,now) {
     if(result.status==='ok') {
       meta.at=result.at;
       meta.count=result.updates.size;
+      meta.byLine=result.byLine;
       return result.updates;
     }
   } catch(error) {

@@ -1,3 +1,13 @@
+// Comparer deux publications de même source par date. Le secours ne
+// fournit que l'heure de collecte, souvent postérieure au bulletin suisse.
+function preferPrediction(old,update,at,now) {
+  if(!old || now-old.at>=90000) return true;
+  const national=update?.source==='gtfs-rt';
+  if(national===(old.source==='gtfs-rt')) return at>=old.at;
+  if(national) return update.cancelled || (now-at<60000 && !old.cancelled) || at>old.at;
+  return !!update && !old.cancelled && now-old.at>=60000 && at>old.at;
+}
+
 // Prévisions par course. Les horaires d'origine restent immuables.
 // Deux requêtes de course à la fois, même pendant une reprise après suspension.
 // La file se vide au fil des réponses, indépendamment du rythme de dessin.
@@ -160,6 +170,8 @@ function createRealtime(route,schedule,sharedPool) {
     const platforms=run.pattern.ids.map((id,i)=>packet.quays?.[i]||route.stops[id].platform);
     const current=apply(run,{update:{times,changes,platforms,recent:packet.recent},received:packet.at,lastPassed:packet.passed});
     current.source=packet.source;
+    current.stableArrival=packet.stableArrival;
+    current.stableDwell=packet.stableDwell;
     current.since=packet.since;
     current.cross=packet.cross;
     current.anchor=packet.anchor;

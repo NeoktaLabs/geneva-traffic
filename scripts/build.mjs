@@ -76,7 +76,7 @@ try {
 const cache=join(root,'.cache');
 mkdirSync(cache,{recursive:true});
 const shared=['data/lanes.js','schedule.js','realtime.js','traffic.js','history.js','motion.js','journeys.js'].map(read).join('\n');
-writeFileSync(join(cache,'shared.mjs'),shared+'\nexport {mergeNationalBoard,packetTimes,predictionSince,stableAnchor,createSchedule,createRealtime,createTraffic,createJourneys,travelSlot,fillGaps,segmentHistory,motionProfile,roadMotion,trafficSnapshot,originHistory,positionQuality};\n');
+writeFileSync(join(cache,'shared.mjs'),shared+'\nexport {preferPrediction,mergeNationalBoard,packetTimes,predictionSince,stableAnchor,createSchedule,createRealtime,createTraffic,createJourneys,travelSlot,fillGaps,segmentHistory,motionProfile,roadMotion,trafficSnapshot,originHistory,positionQuality};\n');
 const durations=read('data/durations.js');
 writeFileSync(join(cache,'durations.txt'),durations.slice(durations.indexOf('=')+1,durations.lastIndexOf(';')));
 writeFileSync(join(cache,'catalog.txt'),JSON.stringify(catalog));

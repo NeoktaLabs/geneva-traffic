@@ -133,3 +133,27 @@ test('Évaluation · même course et arrêt, avant le passage, REAL uniquement, 
     assert.equal(compare(date,[p],csv).total,null);
   assert.equal(compare(date,[{...p,at:planned+79,published:planned+70}],row).total,null);
 });
+
+test('La date de collecte du secours ne bloque pas une publication suisse fraîche',async()=>{
+  const state=freshState(version),{run,line}=jobs[0];
+  state.trips[run.key]={at:now-10400,changes:run.times.map(()=>1)};
+  const sample=at=>collect(lines,stations,new Set(),state,at,async url=>
+    new URL(url).hostname==='api.opentransportdata.swiss'?
+      new Response(bulletin(at/1000-25,version,trips)):new Response(null,{status:503}),null,'exemple');
+  await sample(now);
+  assert.equal(state.trips[run.key].at,now-25000);
+  assert.equal(state.trips[run.key].source,'gtfs-rt');
+  assert.equal(state.trips[run.key].stableArrival,undefined);
+  assert.ok(state.national.byLine[line.route.number].accepted);
+  await sample(now+31000);
+  assert.ok(jobs.some(({run})=>state.trips[run.key].stableArrival));
+});
+
+test('Un arrêt futur déjà passé depuis plus de cinq minutes invalide la course suspecte uniquement',()=>{
+  const {line}=jobs[0];
+  const bad={...trips[0],stops:trips[0].stops.map(([n,id])=>[n,id,0,0,pub-1836])};
+  const result=nationalUpdates(bulletin(pub,version,[bad,trips[1]]),jobs,version,now);
+  assert.equal(result.byLine[line.route.number].early,1);
+  assert.ok(!result.updates.has(jobs[0].run.key));
+  assert.ok(result.updates.has(jobs[1].run.key));
+});

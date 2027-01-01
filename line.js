@@ -84,6 +84,7 @@
     $('planner').hidden=$('details').hidden=true;
     choice=board=null;
     $('tracking').hidden=true;
+    $('details').classList.remove('vehicle-sheet');
     stopFollowing();
     tripToken++;
     map.highlight(null);
@@ -182,6 +183,8 @@
   const followButton=$('followVehicle');
   function stopFollowing() {
     if(choice) choice.follow=false;
+    map.stopTracking();
+    $('details').classList.remove('following');
     followButton.setAttribute('aria-pressed','false');
     followButton.textContent='Suivre';
   }
@@ -194,11 +197,14 @@
     choice.follow=true;
     followButton.setAttribute('aria-pressed','true');
     followButton.textContent='Arrêter le suivi';
-    map.focus(bus.xy,.65);
+    $('details').classList.add('following');
+    $('details').scrollTop=0;
+    map.track(bus);
   };
   function selectBus(key) {
     close();
     choice={key};
+    $('details').classList.add('vehicle-sheet');
     $('details').hidden=false;
     $('details').scrollTop=0;
     render();
@@ -210,13 +216,17 @@
     $('tracking').hidden=false;
     const age=Math.max(0,Math.floor((Date.now()-run.received)/1000));
     const unchanged=Math.floor((Date.now()-run.since)/60000);
+    $('details').style.setProperty('--line',route.color);
+    $('feedSource').textContent=run.source==='gtfs-rt'?'GTFS-RT':run.changes?'Transport API':'Horaires';
     $('freshness').textContent=Number.isFinite(age) ?
       'Relevé il y a '+age+' s'+(unchanged>=1?' · inchangé depuis '+unchanged+' min':'') : 'Simulation horaire';
     $('freshness').classList.toggle('old',age>=65 || unchanged>=2);
     heading((route.mode||'Bus')+' '+route.number,'Vers '+short(run.headsign),route.number);
     const names=i=>short(route.stops[run.pattern.ids[i]].name);
+    $('details').classList.toggle('at-stop',waiting);
     const range=el('div',null,'segment');
     range.style.setProperty('--color',route.color);
+    const explanation=el('div',null,'position-notes');
     const last=bus.live?.anchor??run.anchor;
     const past=last>=0 && last<next && run.times[last][1]+run.shift<=minute;
     if(past) {
@@ -227,8 +237,9 @@
       range.append(el('small',(waiting?'Arrêt estimé':'Tronçon estimé')+' · '+names(next-1),'last-call'));
     }
     if(run.changes) {
-      range.append(el('small','Passage non confirmé par les TPG','confirmation'));
+      explanation.append(el('small','Passage non confirmé par les TPG','confirmation'));
     }
+    if(waiting && past) range.append(el('small','Arrêt estimé · '+names(next-1)));
     if(bus.live) {
       const length=route.segments[run.pattern.links[next-1]].lengths.at(-1);
       const progress=el('div',null,'leg-progress');
@@ -247,10 +258,12 @@
     call.append(el('strong',names(next)),el('b',estimate));
     const label=bus.prior?'Arrivée estimée':run.changes?'Arrivée probable':'Arrivée théorique';
     const status='Confiance '+level+' · position estimée';
-    range.append(el('small',label+(level==='faible'?'':' · '+eta),'arrival-label'),call,
-      el('small',status,'confidence'));
-    if(bus.prior) range.append(el('small','Départ ajusté de +'+bus.prior[0]+' s selon '+bus.prior[1]+' départs observés.'));
-    if(bus.profile?.feedback) range.append(el('small','Estimation ajustée sur '+bus.profile.feedback[1]+' arrivées comparées.'));
+    const confidence=el('small',status,'confidence');
+    confidence.dataset.level=level;
+    range.append(el('small',label+(level==='faible'?'':' · '+eta),'arrival-label'),call,confidence);
+    if(bus.profile?.adjustment) explanation.append(el('small','Trajet ajusté selon deux prévisions GTFS-RT concordantes.'));
+    if(bus.prior) explanation.append(el('small','Départ ajusté de +'+bus.prior[0]+' s selon '+bus.prior[1]+' départs observés.'));
+    if(bus.profile?.feedback) explanation.append(el('small','Estimation ajustée sur '+bus.profile.feedback[1]+' arrivées comparées.'));
     if(bus.live) {
       const tags=[];
       if(bus.trafficAdjusted) tags.push('Trafic ralenti');
@@ -261,33 +274,34 @@
       if(bus.profile.shift) tags.push('Départ ajusté de +'+bus.profile.shift+' s');
       if(bus.profile.rounded) tags.push('Départs arrondis à la minute');
       if(bus.profile.conflict) tags.push('Écart avec la prévision du réseau');
-      if(tags.length) range.append(el('small',tags.join(' · ')));
+      if(tags.length) explanation.append(el('small',tags.join(' · ')));
     }
     if(!bus.live && bus.profile?.base) {
       const [seconds,count]=bus.profile.base;
-      range.append(el('small','Durée médiane · '+seconds+' s sur '+count+' passages'));
+      explanation.append(el('small','Durée médiane · '+seconds+' s sur '+count+' passages'));
     }
-    if(!bus.live && bus.profile?.recent) range.append(el('small','Cinq courses récentes prises en compte'));
+    if(!bus.live && bus.profile?.recent) explanation.append(el('small','Cinq courses récentes prises en compte'));
     if(!bus.live && bus.typical && !bus.profile?.recent) {
       const {minutes,count,slow}=bus.typical;
       const seconds=Math.round(minutes*60);
       const duration=seconds<60?seconds+' s':Math.floor(seconds/60)+' min'+(seconds%60?' '+seconds%60+' s':'');
-      range.append(el('small',(slow?'Avec ralentissement':'Durée habituelle')+' · '+duration+' sur '+count+' prévisions'));
+      explanation.append(el('small',(slow?'Avec ralentissement':'Durée habituelle')+' · '+duration+' sur '+count+' prévisions'));
     }
-    if(!bus.live && bus.profile?.fluid) range.append(el('small','Trafic fluide'));
-    if(!bus.live && bus.trafficAdjusted) range.append(el('small','Estimation ajustée au trafic routier'));
-    $('selection').append(range);
+    if(!bus.live && bus.profile?.fluid) explanation.append(el('small','Trafic fluide'));
+    if(!bus.live && bus.trafficAdjusted) explanation.append(el('small','Estimation ajustée au trafic routier'));
+    $('selection').append(range,explanation);
     const signature=JSON.stringify([next,waiting,!!bus.live,run.times,run.changes,run.platforms,
       bus.prior,run.received,run.interpolated,!!bus.profile?.base]);
     if(choice.signature===signature) return;
     choice.signature=signature;
     $('rows').replaceChildren();
-    if(bus.live) $('rows').append(el('div','Prévisions du réseau','sub'));
+    $('rows').append(el('div',bus.live?'Prévisions du réseau':run.changes?'Prochains passages':'Horaires théoriques','sub'));
     for(let i=waiting?next-1:next;i<Math.min(next+4,run.times.length);i++) {
       const stop=route.stops[run.pattern.ids[i]],field=i<next?1:0;
       row((field?'Départ · ':'')+short(stop.name),time(run.times[i][field]+run.shift),
         run.changes?.[i][field],run.platforms?.[i]||stop.platform,null,
         {stop:stations.get(stop.name),index:i,plannedMinute:route.trips[run.id].times[i][1],mode:route.mode||'Bus',number:route.number,destination:run.headsign,key:run.key});
+      if(i>=next+3) $('rows').lastElementChild.classList.add('later-call');
     }
     const adjusted=run.changes?.[next-1][1] || run.changes?.[next][0];
     $('note').textContent=bus.prior?'Départ estimé selon les archives. Les heures du tableau restent théoriques.':bus.live?
@@ -414,6 +428,43 @@
     markers.set(bus.run.key,b);
     return b;
   }
+  // Un échantillon par ligne affichée toutes les 30 s, sans identifiant de course.
+  const samples=new Map();
+  let coverageSignature='';
+  function updateCoverage(now,sharedLive) {
+    const section=$('lineCoverage');
+    section.hidden=!sharedLive;
+    if(!sharedLive) return;
+    const counts=new Map();
+    for(const {route,run} of active) {
+      if(!run.changes) continue;
+      const row=counts.get(route.number)||{direct:0,total:0};
+      row.total++;
+      if(run.source==='gtfs-rt') row.direct++;
+      counts.set(route.number,row);
+    }
+    const rows=[];
+    for(const {number} of visible()) {
+      const count=counts.get(number);
+      if(!count) continue;
+      const history=samples.get(number)||[];
+      while(history.length && now-history[0].at>=900000) history.shift();
+      if(!history.length || now-history.at(-1).at>=30000) history.push({at:now,...count});
+      samples.set(number,history);
+      const direct=history.reduce((sum,r)=>sum+r.direct,0);
+      const total=history.reduce((sum,r)=>sum+r.total,0);
+      rows.push([number,count.direct+' / '+count.total,Math.round(100*direct/total)+' %']);
+    }
+    section.hidden=!counts.size;
+    const signature=JSON.stringify(rows);
+    if(coverageSignature===signature) return;
+    coverageSignature=signature;
+    $('coverageRows').replaceChildren(...rows.map(([number,current,average])=>{
+      const row=el('div');
+      row.append(badge(number),el('span',current),el('b',average));
+      return row;
+    }));
+  }
   function render() {
     const value=clock.now(),today=value.slice(0,10);
     minute=Number(value.slice(11,13))*60+Number(value.slice(14,16))+Number(value.slice(17))/60;
@@ -482,8 +533,9 @@
       !roads?'Aucune mesure récente disponible.':'Mesures de '+at+' · '+Object.keys(roads.flow).length+
         ' tronçons fluides exploitables · '+roads.roads.length+' ralentis ou denses.';
     active.sort((a,b)=>a.run.key.localeCompare(b.run.key));
-    const uncertain=shown.reduce((n,r)=>n+r.runs.filter(run=>run.departureUncertain).length,0);
+    const uncertain=shown.reduce((n,r)=>n+r.runs.filter(run=>run.departureUncertain && run.begin<=minute && minute<run.finish).length,0);
     const covered=active.filter(b=>b.run.changes).length;
+    updateCoverage(now,sharedLive);
     $('info').classList.toggle('connected',online() && covered>0);
     $('feedLabel').textContent=!navigator.onLine?'Hors ligne':covered?'Prévisions':pending?'Connexion…':online()?'Infos limitées':'Horaires';
     $('coverage').textContent=enabled && requireEstimate ?
@@ -504,7 +556,10 @@
       $('coverage').textContent='Positions masquées en attendant les prévisions. Les horaires restent disponibles aux arrêts.';
     }
     if(online() && live?.editionMismatch) $('coverage').textContent+=' Les horaires de la carte et le flux national sont de versions différentes. Le suivi est limité.';
-    else if(sharedLive && covered) $('coverage').textContent+=' Source GTFS-RT pour '+active.filter(v=>v.run.source==='gtfs-rt').length+' sur '+covered+'.';
+    else if(sharedLive && covered) {
+      const direct=active.filter(v=>v.run.source==='gtfs-rt').length;
+      $('coverage').textContent+=' Source GTFS-RT pour '+direct+' sur '+covered+' ('+Math.round(100*direct/covered)+' %).';
+    }
     $('positionLabel').textContent=interrupted?' · Horaires théoriques aux arrêts':fallback && live.connecting?' · Connexion…':
       fallback || !enabled?' · Horaires théoriques':' · Positions estimées';
     if(interrupted || (fallback && live.connecting)) {
@@ -527,7 +582,11 @@
       b.dataset.confidence=bus.quality.level;
       b.classList.toggle('selected',choice?.key===run.key);
       b.setAttribute('aria-pressed',String(choice?.key===run.key));
-      b.style.setProperty('--heading',bearing+'rad');
+      b.classList.toggle('waiting',bus.waiting);
+      // Traverser ±π par le chemin le plus court, sans tour complet.
+      const previous=b.heading??bearing;
+      b.heading=previous+Math.atan2(Math.sin(bearing-previous),Math.cos(bearing-previous));
+      b.style.setProperty('--heading',b.heading+'rad');
       b.style.setProperty('--radius',(18+12*Math.max(0,Math.sin(bearing))**5)+'px');
       const arrival=bus.live?' vers '+time(bus.live.arrive+run.shift)+' · Arrivée simulée':
         ' à '+time(run.times[next][0]+run.shift)+' · '+delta(run.changes?.[next][0]);

@@ -72,7 +72,7 @@ function createLiveStream(version,onUpdate) {
           if(packet===null) {trips.delete(key);continue}
           if(!fresh(packet.at,at)) continue;
           const old=trips.get(key);
-          if(old?.at>packet.at && !(packet.cancelled && packet.source==='gtfs-rt' && old.source!=='gtfs-rt')) continue;
+          if(!preferPrediction(old,packet,packet.at,frame.at)) continue;
           trips.set(key,packet);
           lastData=Math.max(lastData,packet.at);
         }

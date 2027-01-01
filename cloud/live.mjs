@@ -1,4 +1,4 @@
-import {createJourneys,predictionSince,stableAnchor} from '../.cache/shared.mjs';
+import {preferPrediction,createJourneys,predictionSince,stableAnchor} from '../.cache/shared.mjs';
 import {nationalBatch} from './national.mjs';
 import {localTime} from './learning.mjs';
 
@@ -79,9 +79,22 @@ export function pack(line,run,update,old,at,checked,board) {
   const since=predictionSince(compact,old?.changes,at,old?.since??old?.at);
   anchor=stableAnchor(anchor,old?.anchor,since,at,changes,times,checked);
   const national=update.source==='gtfs-rt';
+  // Deux publications distinctes et rapprochées doivent corroborer
+  // l'arrivée explicite juste après le dernier départ probable.
+  let stableArrival=false,stableDwell=false;
+  if(national && anchor>=0 && old?.changes && at>old.at && at-old.at<60000 && at-since<120000) {
+    const prev=old.changes[anchor+1];
+    const agrees=changes[anchor+1].map((delay,j)=>{
+      const prior=Array.isArray(prev)?prev[j]:prev;
+      return delay!=null && prior!=null && Math.abs(delay-prior)*60<=12.001;
+    });
+    stableArrival=agrees[0] && times[anchor+1][0]>checked;
+    stableDwell=stableArrival && agrees[1];
+  }
   const originReported=national && changes[0][1]!=null;
   const origin=national?(originReported?times[0][1]:undefined):board && line.originAt(run,board.rows);
   return {at,source:update.source,checked,passed,anchor,originReported,
+    stableArrival:stableArrival||undefined,stableDwell:stableDwell||undefined,
     origin:national?origin:origin??old?.origin,boardChecked:!national && (!!board||old?.boardChecked),
     end:times.at(-1)[0],changes:compact,since,
     quays:Object.keys(quays).length?quays:undefined};
@@ -274,10 +287,7 @@ export async function collect(lines,stations,subscriptions,state,now,request=fet
       const key=run.key;
       const checked=reported??(planNow.minutes-run.shift+new Date(now).getUTCSeconds()/60);
       const old=state.trips[key];
-      // Le secours est daté à la réception. Il ne prime jamais sur une
-      // annulation explicite du bulletin national encore valide.
-      const cancellation=update?.source==='gtfs-rt' && update.cancelled && old?.source!=='gtfs-rt';
-      if((old?.at>=at && !cancellation) || (!update && old?.source==='gtfs-rt')) continue;
+      if(!preferPrediction(old,update,at,now) || (old?.at===at && old.source===update?.source)) continue;
       const packet=pack(line,run,update,old,at,checked,state.boards[origin?.id]);
       if(packet?.changes) recentTimes(line,run,update,old?.source===packet.source?old:null,packet,at);
       else if(packet?.cancelled && line.paces) {

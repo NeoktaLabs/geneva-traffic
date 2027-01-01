@@ -185,3 +185,24 @@ test('Tracés de Genève · liaisons et sites réservés dans les deux sens',()=
     }
   }
 });
+
+test('Le recalage GTFS-RT reste borné, sans recul ni cumul et conserve le tableau',()=>{
+  const {run,at}=example();
+  run.source='gtfs-rt';
+  run.times[1]=[602.5,603,1];
+  const initial=at(20);
+  assert.equal(initial.profile.adjustment,0);
+  run.stableArrival=run.stableDwell=true;
+  const adjusted=at(20,null,initial.live.state);
+  assert.equal(adjusted.profile.adjustment,12);
+  assert.ok(Math.abs(adjusted.xy[0]-initial.xy[0])<.01);
+  const again=at(21,null,adjusted.live.state);
+  assert.equal(again.arrive,adjusted.arrive);
+  assert.ok(again.xy[0]>adjusted.xy[0]);
+  assert.ok(at(92).waiting);
+  assert.ok(!at(94).waiting);
+  assert.deepEqual(run.times[1],[602.5,603,1]);
+  run.times[1]=[605,605,1];
+  assert.equal(at(20).profile.adjustment,0);
+  assert.ok(at(20).profile.conflict);
+});

@@ -425,7 +425,12 @@ test('Carte en ligne · durée habituelle du 22 et arrêt de la consultation en 
   assert.equal(new Set(tiles).size,tiles.length);
   await page.click('#followVehicle');
   assert.equal(await page.getAttribute('#followVehicle','aria-pressed'),'true');
+  assert.equal(await page.locator('#rows .board-row:visible').count(),3);
+  assert.equal(await page.innerText('#feedSource'),'Transport API');
   await page.click('#info');
+  await page.click('#lineCoverage summary');
+  await page.waitForSelector('#coverageRows .badge');
+  assert.match(await page.innerText('#coverageRows'),/22\s*0 \/ 1\s*0 %/);
   await page.selectOption('#theme','dark');
   await page.click('#about .close');
   assert.equal(await page.locator('#map').evaluate(el=>getComputedStyle(el).colorScheme),'dark');

@@ -98,7 +98,16 @@ function roadMotion(route,run,m,traffic,model,archive,previous) {
       trend*(1+.5*(fluid-1)) : Math.max(trend,typical,free*(1+.8*(factor-1)))));
     const errors=i===anchor && archive?.version===route.version && archive.errors?.[route.number];
     const feedback=errors?.[slot]?.[key]||errors?.all?.[key];
-    const duration=Math.max(10,rawDuration+(feedback?.[0]??0));
+    const baseline=Math.max(10,rawDuration+(feedback?.[0]??0));
+    // Recaler une fois par prévision, depuis le repère fixe. Ne jamais
+    // réappliquer la correction à la distance parcourue au rendu précédent.
+    const [arrival,departure]=run.times[i+1];
+    const difference=arrival*60-(stamp+baseline);
+    const reliable=i===anchor && run.source==='gtfs-rt' && run.stableArrival &&
+      run.changes[i+1][0]!=null && Math.abs(difference)<=75 && arrival*60>stamp+10;
+    const limit=Math.min(20,baseline*.25);
+    const adjustment=reliable?Math.round(Math.max(-limit,Math.min(limit,difference*.4))):0;
+    const duration=Math.max(10,baseline+adjustment);
     const distance=f=>{
       // Vitesse trapézoïdale, quatre secondes au plus à chaque extrémité.
       const ramp=Math.min(.15,4/duration);
@@ -123,13 +132,17 @@ function roadMotion(route,run,m,traffic,model,archive,previous) {
       const d=distance(Math.max(0,(now-depart)/duration));
       const conflict=run.changes[i+1]?.[0]!=null && Math.abs(run.times[i+1][0]*60-eta)>75;
       const profile={base,recent,cross:recent?undefined:cross,rounded,shift:i===anchor?shift:0,
-        conflict,normal,duration,feedback,correction:duration-rawDuration,slot,
+        conflict,normal,duration,feedback,adjustment,correction:baseline-rawDuration,slot,
         traffic:factor>1,fluid:fluid!=null,reserved:segment.reserved||0};
       return {next:i+1,depart:depart/60,arrive:eta/60,profile,d,anchor,
         state:{anchor,stamp,index:i,depart,distance:d,at:now,duration,free,roads}};
     }
     // Temps de montée et descente observé au quai, en secondes.
-    depart=eta+(base?.[2]??15);
+    const dwell=base?.[2]??15;
+    const published=(departure-arrival)*60;
+    const extra=reliable && run.stableDwell && published>0 && published<=90 ?
+      Math.max(-10,Math.min(10,Math.round((published-dwell)*.4))) : 0;
+    depart=eta+dwell+extra;
   }
   return {ended:true};
 }
