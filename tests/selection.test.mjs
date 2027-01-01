@@ -17,7 +17,9 @@ test('Catalogue complet · versions, identifiants uniques, géométrie et chrono
   const ids=new Set();
   const html=readFileSync('dist/index.html','utf8');
   const embedded=[...html.matchAll(/src="data\/line(\d+)\.js"/g)].map(m=>m[1]);
-  assert.deepEqual(embedded,routes.map(r=>r.number));
+  assert.deepEqual(embedded,[]);
+  const manifest=runInNewContext(readFileSync('dist/data/geneva.js','utf8')+';geneva.lines');
+  assert.deepEqual(Array.from(manifest,r=>r.number),routes.map(r=>r.number));
   for(const route of routes) {
     assert.equal(route.version,routes[0].version);
     assert.equal(route.start,routes[0].start);
@@ -93,4 +95,22 @@ test('Le tracé commence au véhicule et suit sa course jusqu’à son propre te
       assert.deepEqual(links.at(-1).path.at(-1),route.stops[run.pattern.coords.at(-1)].xy);
     }
   }
+});
+
+test('Catalogue web · restitution exacte des horaires, tracés et arrêts des douze lignes',()=>{
+  const lines=runInNewContext(readFileSync('dist/data/geneva.js','utf8')+';geneva.lines');
+  const unpack=runInNewContext(readFileSync('catalog.js','utf8')+';unpackRoute');
+  const source=JSON.parse(readFileSync('.cache/catalog.txt','utf8'));
+  let total=0;
+  for(const [i,entry] of lines.entries()) {
+    assert.match(entry.url,new RegExp('^data/routes/'+entry.number+'-[a-f0-9]{16}\\.json$'));
+    const json=readFileSync('dist/'+entry.url,'utf8');
+    total+=Buffer.byteLength(json);
+    const expected=source[i];
+    for(const trip of Object.values(expected.trips)) delete trip.sjyid;
+    const data=unpack(JSON.parse(json));
+    assert.deepEqual(JSON.parse(JSON.stringify(data)),expected);
+    assert.deepEqual(new Set(entry.stops),new Set(Object.values(expected.stops).map(s=>s.name)));
+  }
+  assert.ok(total<readFileSync('.cache/catalog.txt').length*.65);
 });

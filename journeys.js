@@ -81,8 +81,15 @@ function createJourneys(stations,clock,request=fetch) {
       return {path,approx:source!==route.number};
     });
   }
-  async function connections(from,to,routes=[],grid) {
+  async function connections(from,to,routes=[],grid,loadSteps) {
     const data=await api('connections',{from:from.id,to:to.id,limit:4});
+    if(loadSteps) {
+      const numbers=new Set();
+      for(const c of data.connections||[]) for(const {journey} of c.sections||[]) {
+        if(journey?.trip?.id) numbers.add(String(journey.number||journey.name));
+      }
+      await loadSteps(numbers);
+    }
     const result=[];
     for(const c of data.connections||[]) {
       const start=timing(c.from,'departure').at,end=timing(c.to,'arrival').at;

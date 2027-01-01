@@ -88,6 +88,7 @@ function createMap(root, selectStop, short, selectQuay) {
     ['Lac Léman',1440,1340],['Rhône',-1970,2180]
   ];
   let width,height,cx,cy,scale,base,links=[],selected='',stations=[],vehicles=[],position=null;
+  let allLines=true,trackingVehicle=false;
   let zoomLimit=3,dirty=false,autoCenter=true;
   let servingStops=null,highlighted=null,traffic=null,quays=[],quayCode=null;
   const $=id=>document.getElementById(id);
@@ -285,9 +286,9 @@ function createMap(root, selectStop, short, selectQuay) {
         pin.node.classList.toggle('flip',screen(pin.xy)[0]>width-90);
       }
     } else {
+      placeVehicles();
       drawLabels(color);
       placeQuays();
-      placeVehicles();
     }
     if(position) place(me,position);
     $('plus').disabled=scale>=zoomLimit;
@@ -318,13 +319,23 @@ function createMap(root, selectStop, short, selectQuay) {
     }
   }
   const reduced=matchMedia('(prefers-reduced-motion: reduce)');
+  const hubs=geneva.stations.filter(s=>['Genève, gare Cornavin','Genève, Bel-Air','Genève, Rive','Genève, Nations'].includes(s.name));
+  const overview=()=>allLines && !selected && !highlighted && scale<.14;
   function placeVehicles(animate=false) {
     // Réserver d'abord la position du véhicule choisi. Garder chaque repère
     // sur la ligne et ne décaler le pictogramme que s'il y a superposition.
     const placed=[];
-    const compact=scale<.13;
-    const w=compact?26:31,h=compact?32:37;
-    const offsets=[[0,0],[w,0],[-w,0],[0,h],[0,-h],[w,h],[-w,h],[w,-h],[-w,-h],[2*w,0],[-2*w,0]];
+    const badge=overview();
+    // Laisser les principaux pôles de correspondance repérables au centre.
+    const reserved=badge?hubs.map(stop=>{
+      const [x,y]=screen(stop.xy);
+      return [x,y,short(stop.name).length*8+24];
+    }):[];
+    const compact=!badge && scale<.25;
+    const w=badge?28:compact?31:35,h=badge?28:compact?37:42;
+    const offsets=[[0,0],[w,0],[-w,0],[0,h],[0,-h],[w,h],[-w,h],[w,-h],[-w,-h]];
+    if(!badge) offsets.push([2*w,0],[-2*w,0]);
+    const groups=[];
     const colors=selected?new Set(links.map(link=>link.color)):null;
     const ordered=highlighted?[highlighted,...vehicles.filter(v=>v!==highlighted)]:vehicles;
     for(const v of ordered) {
@@ -333,12 +344,40 @@ function createMap(root, selectStop, short, selectQuay) {
       button.classList.toggle('muted',muted);
       button.hidden=u<0 || t<0 || u>width || t>height;
       if(button.hidden) continue;
+      // À petite échelle, les voisins immédiats se partagent une pastille.
+      if(badge) {
+        const group=groups.find(g=>Math.hypot(u-g.x,t-g.y)<19);
+        if(group) {
+          group.members.push(v);
+          button.hidden=true;
+          continue;
+        }
+      }
       const free=!muted && v!==highlighted && offsets.find(([dx,dy])=>{
         const x=u+dx,y=t+dy;
         return x>=16 && x<=width-16 && y>=14 && y<=height-26 &&
+          !reserved.some(([px,py,right])=>x>px-22 && x<px+right && Math.abs(y-py)<25) &&
           !placed.some(([px,py])=>Math.abs(x-px)<w-.01 && Math.abs(y-py)<h-.01);
       });
+      if(badge && !free) {
+        const near=groups.find(g=>Math.hypot(u-g.x,t-g.y)<36);
+        if(near) {
+          near.members.push(v);
+          button.hidden=true;
+          continue;
+        }
+      }
       const [dx,dy]=free||[0,0];
+      if(badge) groups.push({x:u,y:t,members:[v]});
+      if(button.groupPoint) {
+        button.groupPoint=null;
+        delete button.dataset.group;
+        button.title=v.description;
+        button.setAttribute('aria-label',v.description+' · Confiance '+v.quality.level);
+        button.setAttribute('aria-pressed',String(v===highlighted));
+      }
+      v.labelXY=[u+dx,t+dy];
+      button.classList.toggle('overview',badge);
       if(!muted) placed.push([u+dx,t+dy]);
       button.classList.toggle('compact',compact && v!==highlighted);
       button.classList.toggle('offset',!!(dx||dy));
@@ -358,21 +397,41 @@ function createMap(root, selectStop, short, selectQuay) {
       button.style.left=u+dx+'px';
       button.style.top=t+dy+'px';
     }
+    for(const {members} of groups) {
+      if(members.length<2) continue;
+      const {button,xy}=members[0];
+      const lines=[...new Set(members.map(v=>v.route.number))].sort((a,b)=>a-b);
+      button.groupPoint=xy;
+      button.dataset.group=members.length;
+      button.style.setProperty("--group-count",JSON.stringify(String(members.length)));
+      button.title='Zoomer sur '+members.length+' véhicules · '+(lines.length===1?'ligne ':'lignes ')+lines.join(', ');
+      button.setAttribute('aria-label',button.title);
+      button.removeAttribute('aria-pressed');
+    }
   }
   function drawLabels(color) {
     const header=document.querySelector('header').getBoundingClientRect();
-    const occupied = [[header.left,header.top,header.right,header.bottom]];
+    const caption=$('caption').getBoundingClientRect();
+    const occupied = [[header.left,header.top,header.right,header.bottom],[caption.left,caption.top,caption.right,caption.bottom]];
     for(const v of vehicles) {
       if(highlighted && highlighted!==v) continue;
-      const [x,y]=screen(v.xy);
-      occupied.push([x-15,y-18,x+15,y+26]);
+      if(v.button.hidden) continue;
+      const [x,y]=v.labelXY;
+      occupied.push([x-14,y-15,x+14,y+(overview()?15:26)]);
     }
+    const terminal=highlighted && highlighted.route.stops[highlighted.run.pattern.ids.at(-1)].name;
+    const priority = [selected,terminal,'Genève, gare Cornavin','Genève, Bel-Air','Genève, Jardin Botanique',
+      'Genève-Aéroport, Terminal','Carouge GE, Rondeau','Genève, Rive','Genève-Eaux-Vives, gare',
+      'Thônex, Hôpital Trois-Chêne','Thônex, Vallard','Vernier, Bouchet','Genève, Nations','Grand-Lancy, Palettes',
+      'Genève, Hôpital','Genève, Servette','Genève, Plainpalais','Genève, Jonction','Genève, Charmilles'];
     const visible = [];
+    const sparse=overview() && vehicles.length>0;
     const remaining=highlighted ? new Set(highlighted.run.pattern.ids.slice(highlighted.next)
       .map(id=>highlighted.route.stops[id].name)) : servingStops;
     for (const s of stations) {
       const [x,y]=screen(s.xy);
-      const show=selected===s.name || (remaining?remaining.has(s.name):s.main) || scale>.25;
+      const show=sparse ? priority.includes(s.name) :
+        selected===s.name || (remaining?remaining.has(s.name):s.main) || scale>.25;
       const hidden = (selected===s.name && quays.length>0 && scale>=.22) || !show || x<0 || y<0 || x>width || y>height;
       const pressed=String(selected===s.name);
       if(s.button.getAttribute('aria-pressed')!==pressed) s.button.setAttribute('aria-pressed',pressed);
@@ -402,11 +461,6 @@ function createMap(root, selectStop, short, selectQuay) {
         break;
       }
     }
-    const terminal=highlighted && highlighted.route.stops[highlighted.run.pattern.ids.at(-1)].name;
-    const priority = [selected,terminal,'Genève, gare Cornavin','Genève, Bel-Air','Genève, Jardin Botanique',
-      'Genève-Aéroport, Terminal','Carouge GE, Rondeau','Genève, Rive','Genève-Eaux-Vives, gare',
-      'Thônex, Hôpital Trois-Chêne','Thônex, Vallard','Vernier, Bouchet','Genève, Nations','Grand-Lancy, Palettes',
-      'Genève, Hôpital','Genève, Servette','Genève, Plainpalais','Genève, Jonction','Genève, Charmilles'];
     const rank = s => priority.includes(s.name)?priority.indexOf(s.name):s.main?30:40;
     const labelled=new Set();
     for (const s of visible.sort((a,b)=>rank(a)-rank(b))) {
@@ -430,9 +484,10 @@ function createMap(root, selectStop, short, selectQuay) {
   });
 
   let bounds;
-  function setRoutes(routes) {
+  function setRoutes(routes,refit=true) {
     const colors=new Map(),network=[];
-    links=[];
+    allLines=routes.length!==1;
+    if(refit) links=[];
     for (const route of routes) {
       const paths=new Set();
       for (const pattern of route.patterns) {
@@ -452,8 +507,9 @@ function createMap(root, selectStop, short, selectQuay) {
       s.button.style.setProperty('--color',colors.get(s.name)||'var(--muted)');
       s.button.classList.toggle('extra',!s.main);
     }
-    bounds=extent(network);
-    fit(routes.length>1);
+    bounds=network.length?extent(network):[-5200,5200,-2200,6300];
+    if(refit) fit(allLines);
+    else requestDraw();
   }
   function fit(overview=false) {
     if (!bounds) return;
@@ -548,6 +604,18 @@ function createMap(root, selectStop, short, selectQuay) {
   new ResizeObserver(resize).observe(root);
   matchMedia('(prefers-color-scheme: dark)').addEventListener('change',()=>{theme();draw()});
   return {setRoutes,fit,focus,showPreview,
+    reframe() {
+      if(preview) {
+        if(follow && position) focus(position);
+        else fitPreview();
+      } else if(highlighted) {
+        if(trackingVehicle) focus(highlighted.xy);
+        else fit();
+      } else if(selected) {
+        const point=quays.find(q=>q.code===quayCode)?.xy || stations.find(s=>s.name===selected)?.xy;
+        if(point) {center(point);draw()}
+      }
+    },
     refreshTheme() {theme();if(scale) requestDraw()},
     follow(point) {follow=true;focus(point,.95)},
     setTraffic(data) {
@@ -555,11 +623,15 @@ function createMap(root, selectStop, short, selectQuay) {
       traffic=data;
       requestDraw();
     },
-    highlight(stop,routes=[]) {
-      highlighted=null;
+    updateStopLinks(stop,routes) {
       const selection=stop && stationLinks(routes,stop.name);
       links=selection?.links||[];
       servingStops=selection?.stops;
+      requestDraw();
+    },
+    highlight(stop,routes=[]) {
+      highlighted=null;
+      this.updateStopLinks(stop,routes);
       if(!links.length) scale=Math.max(scale,base);
       selected=stop?.name||'';
       quayCode=null;
@@ -589,12 +661,15 @@ function createMap(root, selectStop, short, selectQuay) {
       else requestDraw();
     },
     update(list,key,tracking=false) {
+      const changedCount=vehicles.length!==list.length;
+      trackingVehicle=tracking;
       vehicles=list;
       if(preview) return;
       const bus=key?list.find(b=>b.run.key===key):null;
       const changed=bus?.run.key!==highlighted?.run.key || bus?.next!==highlighted?.next ||
         bus?.xy[0]!==highlighted?.xy[0] || bus?.xy[1]!==highlighted?.xy[1];
       highlighted=bus;
+      if(changedCount) requestDraw();
       if(changed) {
         links=bus?remainingLinks(bus):[];
         requestDraw();

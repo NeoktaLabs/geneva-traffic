@@ -11,7 +11,7 @@ body.live {padding:0;overflow:hidden}
 .live #genevaTransitFlat button {background:none;border:0;padding:0;font-size:14px}
 .live #genevaTransitFlat button:disabled {opacity:.55;cursor:default}
 .live #genevaTransitFlat :focus-visible {outline:3px solid #26ae9d;outline-offset:2px}
-.live #genevaTransitFlat #map {position:absolute;inset:0;aspect-ratio:auto;outline:none;isolation:isolate;cursor:grab;touch-action:none;user-select:none;
+.live #genevaTransitFlat #map {z-index:0;position:absolute;inset:0;aspect-ratio:auto;outline:none;isolation:isolate;cursor:grab;touch-action:none;user-select:none;
  --wood:light-dark(#b8e3c3,#344e3f);--park:light-dark(#d0eed2,#385545);--rail:light-dark(#c6c8bd,#66766e);--district:light-dark(#647a75,#b3cbc2)}
 #map:active {cursor:grabbing}
 #map canvas {width:100%;height:100%;position:absolute;inset:0}
@@ -81,7 +81,7 @@ body.live {padding:0;overflow:hidden}
 .live .option {padding:14px 0;border-bottom:1px solid var(--edge);font-size:14px;line-height:1.5}
 .live .option strong {float:right;color:var(--accent)}
 .live .option p {margin:5px 0}
-#controls {position:absolute;right:var(--inset);bottom:max(26px,env(safe-area-inset-bottom));display:grid;gap:8px}
+#controls {z-index:1;position:absolute;right:var(--inset);bottom:max(26px,env(safe-area-inset-bottom));display:grid;gap:8px}
 .live #genevaTransitFlat #controls>* {background:var(--surface);border-radius:20px;box-shadow:var(--shadow)}
 .live #genevaTransitFlat #controls button {height:44px;width:44px;display:grid;place-items:center;font-size:23px}
 .live #controls svg {width:23px;height:23px}
@@ -118,16 +118,14 @@ body.live {padding:0;overflow:hidden}
  .live h1 {font-size:17px}
  .live #lines {margin-top:10px}
  .live #genevaTransitFlat #lines button {height:34px}
- .live #genevaTransitFlat .panel {position:fixed;bottom:0;left:0;right:0;border-radius:26px 26px 0 0;max-height:min(45dvh,calc(100dvh - 210px));padding-bottom:max(16px,env(safe-area-inset-bottom))}
- .live #genevaTransitFlat #planner {max-height:calc(100dvh - 210px)}
+
  .live #zoom,.live:has(.panel:not([hidden])) #caption {display:none}
  .live #controls {bottom:calc(var(--bottom,0px) + 16px + env(safe-area-inset-bottom))}
  .live #caption {font-size:11px}
  .live #genevaTransitFlat #trip {padding:0 10px}
  .live #genevaTransitFlat .panel h2 {font-size:17px}
 }
-@media(max-height:540px) {
- .live #genevaTransitFlat #planner {max-height:92dvh;z-index:4}
+@media(min-width:761px) and (max-height:540px) {
  .live #dock {max-height:96dvh;overflow:auto}
  .live #controls {bottom:10px}
 }
@@ -189,3 +187,75 @@ body.live {padding:0;overflow:hidden}
 .live .segment .last-call {font-weight:600;color:var(--ink)}
 .live .segment .confirmation {font-size:11px}
 .live .segment .arrival-label {margin-top:3px}
+
+.live #toggleLines,.live .handle {display:none}
+.live #about details {border-top:1px solid var(--edge)}
+.live #about summary {cursor:pointer;color:var(--accent);font-weight:700;padding:14px 0}
+.live #about .action {width:100%;margin:16px 0}
+@media(max-width:760px) {
+ .live #genevaTransitFlat #toggleLines {display:flex;align-items:center;justify-content:center;height:44px;min-width:56px;padding:0 8px;background:var(--paper);border-radius:16px;color:var(--accent);font-size:13px}
+ .live #genevaTransitFlat #toggleLines.filtered {color:white;background:var(--color)}
+ .live #toggleLines svg {width:16px;height:16px}
+ .live #toggleLines[aria-expanded=true] svg {transform:rotate(180deg)}
+ .live #genevaTransitFlat header:not(.expanded) #lines {display:none}
+ .live #genevaTransitFlat #lines button:not(:first-child) {height:40px}
+ .live #genevaTransitFlat .panel {
+   position:fixed;bottom:0;left:0;right:0;border-radius:26px 26px 0 0;
+   --available:calc(100dvh - max(10px,env(safe-area-inset-top)) - 136px);
+   --sheet:44dvh;
+   max-height:var(--available);height:var(--drag-height,var(--sheet));
+   padding-top:0;padding-bottom:max(16px,env(safe-area-inset-bottom));scroll-padding-top:32px
+ }
+ .live #genevaTransitFlat .panel[data-size=low] {--sheet:calc(105px + env(safe-area-inset-bottom))}
+ .live #genevaTransitFlat .panel[data-size=high] {--sheet:var(--available)}
+ .live #genevaTransitFlat #preview {--available:calc(100dvh - max(10px,env(safe-area-inset-top)) - 83px)}
+ .live #genevaTransitFlat .handle {
+   display:grid;place-items:center;position:sticky;top:0;z-index:1;
+   height:32px;width:100%;background:var(--surface);touch-action:none;cursor:ns-resize
+ }
+ .live .handle::after {content:"";height:5px;width:44px;border-radius:6px;background:color-mix(in srgb,var(--muted) 48%,var(--surface))}
+ .live #genevaTransitFlat .panel .close {z-index:2;top:19px;width:36px;height:36px}
+ .live #genevaTransitFlat .panel h2,.live .heading {padding-right:34px}
+ .live #genevaTransitFlat .heading h2 {padding-right:0}
+ .live #genevaTransitFlat:has(.panel[data-size=high]:not([hidden])) #controls {display:none}
+ .live #genevaTransitFlat:has(header.expanded) .panel {max-height:calc(100dvh - 245px - env(safe-area-inset-top))}
+ .live #genevaTransitFlat .quay-link {min-height:32px}
+ .live #genevaTransitFlat #suggestions {max-height:min(45dvh,calc(100dvh - 155px))}
+ .live #genevaTransitFlat #searchbar {gap:6px}
+ .live #searchbar .lookup {padding:0 10px;gap:5px}
+}
+@media(max-width:375px) {
+ .live #genevaTransitFlat #trip svg,.live #searchbar .lookup svg {display:none}
+ .live #genevaTransitFlat #toggleLines {padding:0 5px}
+ .live #searchbar input::placeholder {font-size:13px}
+}
+
+/* Les pastilles laissent les numéros visibles à l'échelle du réseau. */
+.live #genevaTransitFlat .marker.overview {
+ width:25px;height:25px;transform:translate(-50%,-50%);padding:0
+}
+.live #genevaTransitFlat .marker.overview .vehicle-glyph,.live .marker.overview .bearing {display:none}
+.live #genevaTransitFlat .marker.overview .vehicle-number {
+ display:grid;place-items:center;width:23px;height:23px;border-radius:50%;
+ font-size:11px;font-weight:800;letter-spacing:-.2px;text-shadow:none;
+ color:white;background:var(--vehicle-color);border:1.5px solid var(--surface);
+ box-shadow:0 1px 4px #0b263735
+}
+.live #genevaTransitFlat .marker.overview[data-confidence=faible] {opacity:.9}
+.live .marker.overview.offset::before,.live .marker.overview.offset::after {top:50%;opacity:.6}
+.live #genevaTransitFlat .marker.overview:hover {z-index:5}
+.live #genevaTransitFlat .marker.overview:hover .vehicle-number {transform:scale(1.15)}
+@media(max-width:760px) {
+ .live #genevaTransitFlat .panel:not(#planner)[data-size=high] {--sheet:min(68dvh,var(--available))}
+ .live #genevaTransitFlat .panel[data-size=low]:not(.dragging) {overflow:hidden}
+ .live #genevaTransitFlat :is(#planner,#preview)[data-size=low]:not(.dragging) :is(#journey,#results,#itinerary) {display:none}
+ .live #genevaTransitFlat #details[data-size=low]:not(.dragging) :is(.segment,.actions,#quayHint,#guideHere,#rows,#note,#tracking) {display:none}
+ .live #caption {max-width:calc(100% - 84px)}
+}
+.live #genevaTransitFlat .marker.overview[data-group] .vehicle-number {
+ font-size:0;display:flex;align-items:center;justify-content:center;
+ width:27px;height:27px;background:#235c62;box-shadow:0 0 0 3px #19897938,0 1px 4px #0b263735
+}
+.live #genevaTransitFlat .marker.overview[data-group] .vehicle-number::after {
+ content:"×" var(--group-count);font-size:11px;letter-spacing:0
+}

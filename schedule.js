@@ -1,6 +1,5 @@
 // Heures en minutes depuis minuit à Genève, y compris les heures GTFS au-delà de 24 h.
-function createSchedule(route) {
-  const {start,end,trips,calendars,patterns,segments,stops} = route;
+function createClock({start,end}) {
   const local = new Intl.DateTimeFormat('fr-CH',{
     timeZone:'Europe/Zurich', hourCycle:'h23', year:'numeric', month:'2-digit',
     day:'2-digit', hour:'2-digit', minute:'2-digit', second:'2-digit'
@@ -33,6 +32,11 @@ function createSchedule(route) {
     name==='Genève-Eaux-Vives, gare'?'Eaux-Vives, gare':
     name==='Lancy-Bachet, gare'?'Lancy-Bachet, gare':
     name.replace(/^.*?, /,'').replace('gare Cornavin','Cornavin');
+  return {start,end,now,serviceMinute,sameDeparture,time,stamp,short};
+}
+
+function createSchedule(route) {
+  const {start,trips,calendars,patterns,segments,stops}=route;
   const entries = Object.entries(trips);
   const main = [0,1].map(dir => {
     const counts = patterns.map(()=>0);
@@ -158,5 +162,5 @@ function createSchedule(route) {
     }
     return result.sort((a,b)=>a.at-b.at);
   }
-  return {start,end,now,serviceMinute,sameDeparture,time,stamp,short,main,day,locate,departures};
+  return {...createClock(route),main,day,locate,departures};
 }

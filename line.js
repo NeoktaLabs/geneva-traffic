@@ -1,31 +1,29 @@
 (() => {
   const $=id=>document.getElementById(id);
-  const routes=[line1,line5,line8,line10,line11,line12,line14,line15,line17,line18,line22,line25];
-  const colors=['#436ac7','#98620b','#187c9d','#048373','#c6562a','#b73e45','#35659d','#477b36','#96612e','#7249a6','#8654bc','#bd3a73'];
   const pool=createTripPool();
   const traffic=createTraffic();
-  const stream=/^https?:$/.test(location.protocol)?createLiveStream(line22.version,render):null;
-  routes.forEach((r,i)=>{
-    r.color=colors[i];
-    r.schedule=createSchedule(r);
-    r.planned=r.runs=[];
-  });
-  const clock=line22.schedule, {time,short}=clock;
+  const {entries,routes,load}=createCatalog(prepare);
+  const clock=createClock(entries[0]),{time,short}=clock;
+  const stream=/^https?:$/.test(location.protocol)?createLiveStream(entries[0].version,render):null;
   let archive=typeof genevaDurations==='undefined'?{version:'',dates:[],stats:{}}:genevaDurations;
   const journeys=createJourneys(geneva.stations,clock);
   const stations=new Map(geneva.stations.map(s=>[s.name,s]));
-  for(const route of routes) {
+  function prepare(route) {
+    route.schedule=createSchedule(route);
+    route.planned=route.runs=[];
     const feed=createRealtime(route,route.schedule,pool);
     route.shared=feed.shared;
     route.feed=feed.create(fetch,Date.now,
       name=>journeys.board(stations.get(name)));
   }
   const query=new URLSearchParams(location.search).get('ligne');
-  let filter=routes.find(r=>r.number===query) || null;
+  let filter=entries.find(r=>r.number===query) || null;
+  let loadingRoutes=false,viewToken=0;
   let active=[],choice=null,position=null,tracking=null,date='',minute=0,enabled=true,turn=0;
   let board=null,boardAt=0,loading=false,tripToken=0;
   const markers=new Map();
   const map=createMap($('map'),selectStop,short,code=>chooseQuay(code));
+  const mobile=setupMobile($,map);
   const theme=$('theme');
   try {
     const saved=localStorage.getItem('geneva-theme');
@@ -40,10 +38,10 @@
     applyTheme();
   };
   applyTheme();
-  const visible=()=>filter?[filter]:routes;
+  const visible=()=>filter?routes.filter(r=>r.number===filter.number):routes;
   const online=()=>enabled && navigator.onLine;
   let requireEstimate=navigator.onLine;
-  const color=number=>routes.find(r=>r.number===number)?.color || '#506575';
+  const color=number=>entries.find(r=>r.number===number)?.color || '#506575';
   function el(tag,content,cls) {
     const node=document.createElement(tag);
     if(content!=null) node.textContent=content;
@@ -79,6 +77,7 @@
     $('suggestions').hidden=$('options').hidden=true;
   }
   function close() {
+    mobile.reset();
     panel.reset();
     hideSearch();
     $('search').value='';
@@ -90,15 +89,29 @@
     map.highlight(null);
     for(const m of markers.values()) m.classList.remove('selected');
   }
-  function selectRoute(route) {
+  let manual=false;
+  $('map').addEventListener('manualview',()=>{manual=true});
+  async function selectRoute(route) {
+    manual=false;
     close();
     pool.clear();
     filter=route;
     for (const b of $('lines').children) b.setAttribute('aria-pressed',String(b.dataset.line===(route?.number||'all')));
+    mobile.filter(route);
+    const token=++viewToken;
+    const wanted=filter?[filter]:entries;
+    loadingRoutes=wanted.some(e=>!e.ready);
     map.setRoutes(visible());
     render();
+    if(!loadingRoutes) return;
+    await load(wanted);
+    if(token!==viewToken) return;
+    loadingRoutes=false;
+    if(wanted.some(e=>!e.ready)) notice('Horaires incomplets. Sélectionnez de nouveau la ligne pour réessayer.');
+    map.setRoutes(visible(),!choice && !panel.open && !position && !manual);
+    render();
   }
-  for(const r of [null,...routes]) {
+  for(const r of [null,...entries]) {
     const b=el('button',r?.number||'Toutes');
     b.dataset.line=r?.number||'all';
     b.style.setProperty('--color',r?.color||'#235c62');
@@ -140,6 +153,7 @@
       button.setAttribute('aria-pressed',String(button.dataset.code===q?.code));
     }
     $('details').scrollTop=0;
+    if(q) mobile.revealMap($('details'));
     map.showQuay(q?.code);
   }
   function row(name,at,delay,quai,number,departure) {
@@ -176,6 +190,7 @@
     if(!choice?.key || choice.follow) {stopFollowing();return}
     const bus=active.find(v=>v.run.key===choice.key);
     if(!bus) return;
+    mobile.revealMap($('details'));
     choice.follow=true;
     followButton.setAttribute('aria-pressed','true');
     followButton.textContent='Arrêter le suivi';
@@ -262,6 +277,10 @@
     if(!bus.live && bus.profile?.fluid) range.append(el('small','Trafic fluide'));
     if(!bus.live && bus.trafficAdjusted) range.append(el('small','Estimation ajustée au trafic routier'));
     $('selection').append(range);
+    const signature=JSON.stringify([next,waiting,!!bus.live,run.times,run.changes,run.platforms,
+      bus.prior,run.received,run.interpolated,!!bus.profile?.base]);
+    if(choice.signature===signature) return;
+    choice.signature=signature;
     $('rows').replaceChildren();
     if(bus.live) $('rows').append(el('div','Prévisions du réseau','sub'));
     for(let i=waiting?next-1:next;i<Math.min(next+4,run.times.length);i++) {
@@ -334,6 +353,8 @@
         notice('Changement de quai · '+(revised.platform||'à vérifier sur place'));
       }
     }
+    if(choice.loading) {$('note').textContent='Chargement des horaires…';return}
+    if(choice.missing) {$('note').textContent='Horaires partiels · certaines lignes sont indisponibles.';return}
     $('note').textContent=loading?'Actualisation des départs…':fresh?
       (rows.length?'Départs actualisés à '+clock.now(boardAt).slice(11):'Aucun départ annoncé.') :
       (rows.length?'Départs locaux · bus et trams de la carte.':'Aucun départ local disponible. Les autres lignes nécessitent Internet.');
@@ -359,9 +380,21 @@
     const guide=el('button',null,'walk-action');
     guide.id='guideHere';guide.hidden=true;
     $('selection').append(actions,hint,guide);
+    const missing=entries.filter(e=>!e.ready && e.stops.includes(stop.name));
+    choice.loading=missing.length>0;
     refreshBoard(stop);
     showBoard(stop);
     map.highlight(stop,routes);
+    if(missing.length) {
+      const selected=choice;
+      load(missing).then(()=>{
+        if(choice!==selected) return;
+        choice.loading=false;
+        choice.missing=missing.some(e=>!e.ready);
+        render();
+        map.updateStopLinks(stop,routes);
+      });
+    }
     if(!map.contains(stop.xy)) notice('Cet arrêt se trouve hors du plan détaillé.');
   }
   function marker(bus) {
@@ -376,7 +409,7 @@
     b.style.setProperty('--vehicle-color',bus.route.color);
     b.dataset.direction=bus.run.direction;
     b.dataset.line=bus.route.number;
-    b.onclick=()=>selectBus(bus.run.key);
+    b.onclick=()=>b.groupPoint?map.focus(b.groupPoint,.36):selectBus(bus.run.key);
     $('buses').append(b);
     markers.set(bus.run.key,b);
     return b;
@@ -384,9 +417,10 @@
   function render() {
     const value=clock.now(),today=value.slice(0,10);
     minute=Number(value.slice(11,13))*60+Number(value.slice(14,16))+Number(value.slice(17))/60;
-    if(date!==today) {
-      date=today;
-      for(const r of routes) {
+    date=today;
+    for(const r of routes) {
+      if(r.day!==today) {
+        r.day=today;
         r.planned=r.runs=date>=clock.start && date<=clock.end?r.schedule.day(date,null):[];
       }
     }
@@ -401,7 +435,7 @@
     const roads=roadsEnabled?(live?live.traffic:traffic.current()):null;
     const model=online() && live?.model && live.model.slot===travelSlot(date,minute)?live.model:null;
     const sharedLive=enabled && live?.available;
-    if(filter && !sharedLive) for(const r of routes) if(r!==filter) r.runs=r.planned;
+    if(filter && !sharedLive) for(const r of routes) if(r.number!==filter.number) r.runs=r.planned;
     const fallback=enabled && live && !sharedLive;
     // Quand le direct se coupe, ne pas laisser une simulation horaire
     // reprendre le même pictogramme au-delà du dernier repère.
@@ -422,7 +456,7 @@
       } else refreshBoard(choice.stop);
     }
     // Alterner la priorité entre lignes quand la limite de requêtes est atteinte.
-    const first=turn++%shown.length;
+    const first=shown.length?turn++%shown.length:0;
     const ordered=[...shown.slice(first),...shown.slice(0,first)];
     const previous=new Map(active.filter(v=>v.live).map(v=>[v.run.key,v.live.state]));
     active=[];
@@ -473,6 +507,16 @@
     else if(sharedLive && covered) $('coverage').textContent+=' Source GTFS-RT pour '+active.filter(v=>v.run.source==='gtfs-rt').length+' sur '+covered+'.';
     $('positionLabel').textContent=interrupted?' · Horaires théoriques aux arrêts':fallback && live.connecting?' · Connexion…':
       fallback || !enabled?' · Horaires théoriques':' · Positions estimées';
+    if(interrupted || (fallback && live.connecting)) {
+      $('count').textContent=interrupted?'Positions indisponibles':'Chargement';
+    }
+    if(loadingRoutes) {
+      $('count').textContent='Chargement des lignes…';
+      $('positionLabel').textContent='';
+    } else if(!shown.length) {
+      $('count').textContent='Horaires indisponibles';
+      $('positionLabel').textContent='';
+    }
     if(date<clock.start || date>clock.end) $('count').textContent='Horaires à renouveler';
     const visibleKeys=new Set(active.map(v=>v.run.key));
     for(const [key,b] of markers) if(!visibleKeys.has(key)) {b.remove();markers.delete(key)}
@@ -487,7 +531,7 @@
       b.style.setProperty('--radius',(18+12*Math.max(0,Math.sin(bearing))**5)+'px');
       const arrival=bus.live?' vers '+time(bus.live.arrive+run.shift)+' · Arrivée simulée':
         ' à '+time(run.times[next][0]+run.shift)+' · '+delta(run.changes?.[next][0]);
-      b.title=(route.mode||'Bus')+' '+route.number+' vers '+short(run.headsign)+' · '+short(route.stops[run.pattern.ids[next]].name)+arrival;
+      b.title=bus.description=(route.mode||'Bus')+' '+route.number+' vers '+short(run.headsign)+' · '+short(route.stops[run.pattern.ids[next]].name)+arrival;
       b.setAttribute('aria-label',b.title+' · Confiance '+bus.quality.level);
       bus.button=b;
     }
@@ -614,18 +658,27 @@
       return;
     }
     result.textContent='Recherche des prochains trajets…';
+    // Les correspondances annoncent elles-mêmes les lignes à dessiner.
+    const loadSteps=numbers=>token===tripToken && load(entries.filter(e=>numbers.has(e.number)));
     let options,local=false;
     if(online()) {
-      try {options=await journeys.connections(from,to,routes,geneva.grid)} catch {options=null}
+      try {options=await journeys.connections(from,to,routes,geneva.grid,loadSteps)} catch {options=null}
     }
     if(token!==tripToken) return;
     if(!options?.length) {
+      const direct=entries.filter(e=>!e.ready && e.stops.includes(from.name) && e.stops.includes(to.name));
+      if(direct.length) {
+        await load(direct);
+        if(token!==tripToken) return;
+      }
+      if(direct.some(e=>!e.ready)) notice('Horaires partiels · certaines lignes sont indisponibles.');
+      render();
       // Une ligne masquée peut conserver les retards du dernier affichage.
       // Recalculer ses départs à la demande, annulations comprises.
       if(filter && stream) {
         const now=Date.now();
         const live=stream.tick(online(),panel.watch||choice?.stop?.id||(choice?.key?'@'+choice.key:''));
-        for(const r of routes) if(r!==filter) r.runs=live.available?
+        for(const r of routes) if(r.number!==filter.number) r.runs=live.available?
           r.planned.map(run=>r.shared(run,live.trips.get(run.key),minute,now)):r.planned;
       }
       options=journeys.direct(routes,from,to,minute);
@@ -702,10 +755,16 @@
   resize.observe($('planner'));
   resize.observe($('preview'));
   window.addEventListener('offline',()=>pool.clear());
+  window.addEventListener('online',()=>{
+    if(!choice && !panel.open && $('planner').hidden && (filter?[filter]:entries).some(e=>!e.ready)) selectRoute(filter);
+  });
   for(const event of ['online','offline','pageshow']) window.addEventListener(event,render);
   document.addEventListener('visibilitychange',()=>{if(!document.hidden) render()});
   selectRoute(filter);
-  locate();
+  // Une nouvelle demande de permission attend une action explicite.
+  navigator.permissions?.query({name:'geolocation'}).then(permission=>{
+    if(permission.state==='granted' && tracking===null) locate();
+  }).catch(()=>{});
   // L’horloge de carte avance chaque seconde. Les caches de réseau limitent
   // les requêtes même si la page reçoit aussi des événements de visibilité.
   setInterval(render,1000);
