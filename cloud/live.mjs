@@ -279,7 +279,7 @@ export async function collect(lines,stations,subscriptions,state,now,request=fet
     const waiting=[];
     for(const [job,update,at=now,reported] of received) {
       const {run,line,origin}=job;
-      if(!final && planNow.boards.includes(origin?.id) && !boards[origin.id]) {
+      if(!final && update?.source!=='gtfs-rt' && planNow.boards.includes(origin?.id) && !boards[origin.id]) {
         // Le tableau du terminus peut encore repousser le départ.
         waiting.push([job,update,at,reported]);
         continue;
@@ -316,10 +316,16 @@ export async function collect(lines,stations,subscriptions,state,now,request=fet
     boards={};
     return batch;
   }
-  const timer=onProgress && setTimeout(()=>{
+  function publishReady() {
     const batch=flush(false);
     if(Object.keys(batch.changed).length || Object.keys(batch.boards).length) onProgress(batch);
-  },1000);
+  }
+  // Un bulletin suisse validé ne dépend pas des tableaux de secours.
+  let timer;
+  if(onProgress && jobs.length) {
+    if(direct?.size) publishReady();
+    else timer=setTimeout(publishReady,1000);
+  }
   try {
     await Promise.all(Array.from({length:5},drain));
   } finally {

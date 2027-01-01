@@ -162,7 +162,10 @@ function createTraffic(request=fetch,clock=Date.now) {
         return;
       }
       const data=readTraffic(await response.json(),clock(),history);
-      if(token===version) snapshot=trafficSnapshot(data);
+      if(token===version) {
+        snapshot=trafficSnapshot(data);
+        return true;
+      }
     } catch {
       // Une panne de la couche routière ne doit pas bloquer les horaires.
     } finally {pending=false}

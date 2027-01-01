@@ -90,8 +90,16 @@ export class TravelTimes extends DurableObject {
     this.ctx.acceptWebSocket(server);
     if(!this.waking) {
       this.waking=(async()=>{
-        const saved=this.live??await this.ctx.storage.get('live');
-        this.live=saved?.version===this.version ? saved : freshState(this.version);
+        const {storage}=this.ctx;
+        const [saved,road]=await Promise.all([this.live??storage.get('live'),storage.get('road')]);
+        this.live??=saved?.version===this.version ? saved : freshState(this.version);
+        if(road && Date.now()-road.timestamp<300000) this.live.traffic=road;
+        else {
+          delete this.live.traffic;
+          // Une unique lecture partagée, sans attendre la minute du cron
+          // et sans retarder l’ouverture du flux des véhicules.
+          this.ctx.waitUntil(this.refreshRoad());
+        }
         this.initial=null;
         if(await this.ctx.storage.getAlarm()===null) await this.ctx.storage.setAlarm(Date.now()+100);
       })();
@@ -181,15 +189,48 @@ export class TravelTimes extends DurableObject {
     const live=this.live=saved?.version===this.version?saved:freshState(this.version);
     // Même cadence minimale, mêmes contrôles et mêmes bulletins que pour les
     // abonnés. Aucun appel de tableau ou de course pendant cette lecture.
-    await collect(this.lines,this.stations,new Set(),live,now,fetch,null,this.env.GTFS_RT_TOKEN,true);
+    const {changed}=await collect(this.lines,this.stations,new Set(),live,now,fetch,null,this.env.GTFS_RT_TOKEN,true);
     live.at=now;
     live.traffic=await storage.get('road');
     if(live.traffic && now-live.traffic.timestamp>=300000) delete live.traffic;
     if(!live.model || now-live.model.at>=600000) live.model=await this.summary();
     this.initial=null;
     await storage.put('live',live);
+    // Une carte peut s'ouvrir pendant la requête de fond. Le prochain
+    // cycle ne contiendra que le delta et pourrait omettre ces courses.
+    if(Object.keys(changed).length) broadcast(this.ctx.getWebSockets(),{
+      version:this.version,at:now,trips:changed,editionMismatch:live.national?.status==='edition'
+    },{});
     if(live.national?.count && now-live.national.at<90000)
       this.record(live,Math.abs(Date.now()-now)<60000?Date.now():now);
+  }
+
+  refreshRoad(history) {
+    if(!this.roadTask) {
+      this.roadTask=this.readRoad(history).finally(()=>{this.roadTask=null});
+    }
+    return this.roadTask;
+  }
+
+  async readRoad(history) {
+    const {storage}=this.ctx;
+    if(!history) {
+      const meta=await storage.get('meta');
+      history=meta?.version===this.version?meta.flowHistory:{};
+    }
+    if(!await this.traffic.refresh(history)) return;
+    const traffic=this.traffic.current();
+    if(!traffic || traffic.timestamp<(this.live?.traffic?.timestamp??0)) return;
+    const road={at:Date.now(),roads:traffic.roads,flow:traffic.flow,flowAt:traffic.flowAt,timestamp:traffic.timestamp};
+    await storage.put('road',road);
+    if(this.live) {
+      this.live.traffic=road;
+      this.initial=null;
+    }
+    // Les cartes déjà ouvertes exigent encore une enveloppe de courses.
+    // Garder la date du dernier lot, sans anticiper la collecte en cours.
+    broadcast(this.ctx.getWebSockets(),{version:this.version,traffic:road,roadOnly:true,
+      at:this.live?.at,trips:{},editionMismatch:this.live?.national?.status==='edition'},{});
   }
 
   async sample(now) {
@@ -206,12 +247,9 @@ export class TravelTimes extends DurableObject {
     let roads=meta.version===this.version ? meta.roads : [];
     roads=roads.filter(r=>now-r.at<2*3600000);
     if(meta.version!==this.version || !meta.flowHistory) meta.flowHistory={};
-    await this.traffic.refresh(meta.flowHistory);
+    await this.refreshRoad(meta.flowHistory);
     const traffic=this.traffic.current();
-    if(traffic && traffic.timestamp>=(roads.at(-1)?.at||0)) {
-      if(!roads.length || traffic.timestamp>roads.at(-1).at) roads.push(snapshot(this.lines,traffic));
-      await storage.put('road',{at:now,roads:traffic.roads,flow:traffic.flow,flowAt:traffic.flowAt,timestamp:traffic.timestamp});
-    }
+    if(traffic && traffic.timestamp>(roads.at(-1)?.at||0)) roads.push(snapshot(this.lines,traffic));
     meta.roads=roads;
     meta.version=this.version;
     await storage.put('meta',meta);

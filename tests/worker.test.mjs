@@ -101,7 +101,8 @@ test('Pages vers Worker · une seule collecte, vérification de l’origine et d
   });
   const [a,b]=await Promise.all([subscribe(),subscribe()]);
   assert.equal(calls.filter(s=>s.includes('stationboard')).length,1);
-  assert.ok(calls.length<=45);
+  assert.ok(calls.filter(c=>c.startsWith('/v1/')).length<=45);
+  assert.equal(calls.filter(c=>c.includes('FeatureServer')).length,1);
   const sample=Object.keys(catalog[0].trips)[0];
   a.send('@'+sample+'/'+catalog[0].start);
   a.send('8592843');
@@ -113,4 +114,61 @@ test('Pages vers Worker · une seule collecte, vérification de l’origine et d
   a.send('@inconnu/'+catalog[0].start);
   await new Promise(resolve=>a.on('close',code=>{assert.equal(code,1008);resolve()}));
   b.close();
+});
+
+test('Démarrage à froid · une seule lecture routière pour deux cartes, sans attendre les bus ni le cron',{timeout:6000},async t=>{
+  const {catalog,service,calls}=simulation();
+  let release;
+  const hold=new Promise(resolve=>{release=resolve});
+  const mf=localWorker(async request=>{
+    if(new URL(request.url).hostname!=='app2.ge.ch') await hold;
+    return service(request);
+  },catalog);
+  const base=await mf.ready,sockets=[];
+  t.after(async()=>{release();for(const ws of sockets) ws.terminate();await mf.dispose()});
+  const subscribe=()=>new Promise((resolve,reject)=>{
+    const ws=new WebSocket(new URL('/api/live',base).href.replace('http:','ws:'),{origin:base.origin});
+    sockets.push(ws);
+    ws.on('error',reject);
+    ws.on('message',data=>{
+      const frame=JSON.parse(data);
+      if(frame.traffic) resolve(frame.traffic);
+    });
+  });
+  const [a,b]=await Promise.all([subscribe(),subscribe()]);
+  assert.ok(a.roads.length);
+  assert.deepEqual(a,b);
+  assert.deepEqual(await subscribe(),a);
+  assert.equal(calls.filter(c=>c.includes('FeatureServer')).length,1);
+});
+
+test('Une carte ouverte en cours de collecte de fond reçoit les courses dès leur arrivée',{timeout:8000},async t=>{
+  const {catalog,service}=simulation();
+  const national=simulatedNational(catalog,service);
+  let release,signal;
+  const hold=new Promise(resolve=>{release=resolve});
+  const collecting=new Promise(resolve=>{signal=resolve});
+  const mf=localWorker(async request=>{
+    if(new URL(request.url).hostname==='api.opentransportdata.swiss') {
+      signal();
+      await hold;
+    }
+    return national.service(request);
+  },catalog,false,{GTFS_RT_TOKEN:'jeton-local'});
+  const base=await mf.ready,worker=await mf.getWorker('local');
+  let ws;
+  t.after(async()=>{release();ws?.terminate();await mf.dispose()});
+  const cron=worker.scheduled({scheduledTime:Date.now(),cron:'* * * * *'});
+  await collecting;
+  await new Promise((resolve,reject)=>{
+    ws=new WebSocket(new URL('/api/live',base).href.replace('http:','ws:'),{origin:base.origin});
+    ws.on('error',reject);
+    ws.on('message',data=>{
+      const frame=JSON.parse(data);
+      if(frame.snapshot) release();
+      if(Object.values(frame.trips||{}).some(p=>p?.source==='gtfs-rt')) resolve();
+    });
+  });
+  assert.equal((await cron).outcome,'ok');
+  assert.equal(national.calls.length,1);
 });

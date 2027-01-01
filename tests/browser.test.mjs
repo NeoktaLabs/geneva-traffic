@@ -744,3 +744,48 @@ test('Chargement web · lien direct, erreur récupérable, requêtes partagées 
   assert.equal(requested.length,13);
   assert.deepEqual(errors,[]);
 });
+
+test('Mobile · le trafic démarre seul et un changement de réseau conserve la fiche et le suivi',async t=>{
+  const page=await browser.newPage({viewport:{width:390,height:844},permissions:[]});
+  t.after(()=>page.close());
+  page.setDefaultTimeout(5000);
+  const start=Date.parse('2026-12-24T10:34:20Z');
+  await page.clock.setFixedTime(new Date(start));
+  const key='.ojp-92-22-I.1.TA.230.j27/2026-12-24';
+  const connections=[];
+  await page.routeWebSocket('wss://carte.test/api/live',ws=>{
+    connections.push(ws);
+    if(connections.length===1) ws.send(JSON.stringify({version:'20261219',traffic:{
+      timestamp:start-120000,roads:[{points:[[0,0],[50,50]],level:2,ratio:2}]
+    }}));
+  });
+  const send=(socket,at)=>socket.send(JSON.stringify({version:'20261219',at,snapshot:true,watchTrips:true,trips:{
+    [key]:{at,checked:694.33+(at-start)/60000,passed:0,anchor:0,boardChecked:true,changes:[2,...Array(31).fill(1)]}
+  }}));
+  await page.route(/^https:/,route=>{
+    const url=new URL(route.request().url());
+    if(url.host!=='carte.test') return route.abort();
+    return route.fulfill({path:'dist'+(url.pathname==='/'?'/index.html':url.pathname)});
+  });
+  await page.goto('https://carte.test/?ligne=22');
+  await page.waitForFunction(()=>document.querySelector('#roadStatus').textContent.includes('1 ralentis'));
+  assert.equal(await page.locator('.marker').count(),0);
+  send(connections[0],start);
+  await page.waitForSelector('.marker');
+  await page.click('#fit');
+  await page.click('.marker');
+  await page.click('#followVehicle');
+  await page.context().setOffline(true);
+  await page.waitForSelector('#feedLabel:text("Hors ligne")');
+  assert.equal(await page.locator('.marker.selected:visible').count(),1);
+  assert.match(await page.textContent('#roadStatus'),/Mesures de/);
+  await page.clock.setFixedTime(new Date(start+12000));
+  await page.context().setOffline(false);
+  await page.waitForSelector('#feedLabel:text("Reconnexion")');
+  assert.equal(await page.getAttribute('#followVehicle','aria-pressed'),'true');
+  assert.equal(connections.length,2);
+  send(connections[1],start+12000);
+  await page.waitForSelector('#feedLabel:text("Prévisions")');
+  assert.equal(await page.getAttribute('#followVehicle','aria-pressed'),'true');
+  assert.equal(await page.locator('.marker.selected:visible').count(),1);
+});

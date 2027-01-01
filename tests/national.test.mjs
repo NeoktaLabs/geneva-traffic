@@ -157,3 +157,19 @@ test('Un arrêt futur déjà passé depuis plus de cinq minutes invalide la cour
   assert.ok(!result.updates.has(jobs[0].run.key));
   assert.ok(result.updates.has(jobs[1].run.key));
 });
+
+test('Le bulletin validé est publié avant les appels de secours',async()=>{
+  const state=freshState(version);
+  let early=false,requests=0;
+  const result=await collect(lines,stations,new Set(),state,now,async url=>{
+    if(new URL(url).hostname==='api.opentransportdata.swiss')
+      return new Response(bulletin(pub,version,trips));
+    requests++;
+    return new Response(null,{status:503});
+  },batch=>{
+    early=requests===0 && batch.changed[jobs[0].run.key]?.source==='gtfs-rt';
+  },'exemple');
+  assert.ok(requests>0);
+  assert.ok(early);
+  assert.ok(!Object.hasOwn(result.changed,jobs[0].run.key));
+});

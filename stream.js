@@ -5,6 +5,7 @@ function createLiveStream(version,onUpdate) {
   let socket=null,started=0,retryAt=0,failures=0,received=0,lastData=0;
   let archive=null,editionMismatch=false;
   const fresh=(stamp,now)=>Number.isFinite(stamp) && stamp<=now+30000 && now-stamp<90000;
+  let trafficAt=0;
   let watched='',traffic=null,model=null,lastFrame=0;
   let watchTrips=false,queued=false;
   function redraw() {
@@ -15,7 +16,9 @@ function createLiveStream(version,onUpdate) {
   function failed(ws) {
     if(ws!==socket) return;
     socket=null;
-    const delay=Math.min(900000,15000*2**Math.min(failures++,6));
+    // Rétablir vite une connexion mobile isolée. En cas de panne longue,
+    // espacer progressivement les tentatives et répartir les clients.
+    const delay=Math.min(900000,1500*2**Math.min(failures++,10));
     retryAt=Date.now()+delay*(.75+Math.random()*.5);
     try {ws.close()} catch {}
   }
@@ -57,7 +60,20 @@ function createLiveStream(version,onUpdate) {
             (!archive || frame.archive.dates.at(-1)>=archive.dates.at(-1))) archive=frame.archive;
           return;
         }
-        if(!fresh(frame.at,at) || frame.at<lastFrame || !frame.trips) return;
+        // Le SITG a ses propres horodatages. Un lot de courses périmé
+        // peut encore transporter plusieurs minutes de mesures valides.
+        const road=frame.traffic;
+        if(road && Array.isArray(road.roads) && Number.isFinite(road.timestamp) &&
+          (!traffic || road.timestamp>traffic.timestamp ||
+            (road.timestamp===traffic.timestamp && (road.at??road.timestamp)>trafficAt))) {
+          const next=trafficSnapshot(road).fresh(at);
+          if(next) {
+            traffic=next;
+            trafficAt=road.at??road.timestamp;
+            redraw();
+          }
+        }
+        if(frame.roadOnly || !fresh(frame.at,at) || frame.at<lastFrame || !frame.trips) return;
         editionMismatch=frame.editionMismatch===true;
         // À la reconnexion le premier état complet remplace les courses
         // disparues pendant la coupure. Les envois suivants sont partiels.
@@ -76,22 +92,27 @@ function createLiveStream(version,onUpdate) {
           trips.set(key,packet);
           lastData=Math.max(lastData,packet.at);
         }
-        if(frame.traffic) traffic=trafficSnapshot(frame.traffic);
         if(frame.model) model=frame.model;
-        if(frame.snapshot || frame.traffic || frame.model || Object.keys(frame.trips).length) redraw();
+        if(frame.snapshot || frame.model || Object.keys(frame.trips).length) redraw();
       } catch {failed(ws)}
     };
   }
-  function tick(enabled,id) {
+  function tick(enabled,id,connected=true) {
     const now=Date.now();
-    if(!enabled) {
+    if(!enabled || !connected) {
       failures=retryAt=0;
-      trips.clear();
-      boards.clear();
-      editionMismatch=false;
+      // Un changement Wi-Fi / mobile ne désactive pas les prévisions.
+      if(!enabled) {
+        trips.clear();
+        boards.clear();
+        editionMismatch=false;
+        lastData=lastFrame=received=0;
+      }
       if(socket) {const previous=socket;socket=null;previous.close()}
     } else if(!socket && now>=retryAt && !document.hidden) open(now);
-    else if(socket && now-Math.max(started,received)>60000) failed(socket);
+    // Un cycle complet prend environ 10 s. Tolérer deux cycles et une
+    // collecte lente, mais reprendre avant l’expiration des positions.
+    else if(socket && now-Math.max(started,received)>30000) failed(socket);
     if(watched!==id) {watched=id;subscribe()}
     for(const map of [trips,boards]) for(const [key,item] of map) {
       if(!fresh(item.at,now)) map.delete(key);
@@ -100,6 +121,7 @@ function createLiveStream(version,onUpdate) {
     if(model && (model.version!==version || now-model.at>=1200000)) model=null;
     return {trips,archive,board:boards.get(id),traffic,model,lastData,editionMismatch,
       available:enabled && trips.size>0,
+      reconnecting:enabled && lastData>0 && (!socket || received<started),
       connecting:!!socket && now-started<15000 && !lastData};
   }
   return {tick};

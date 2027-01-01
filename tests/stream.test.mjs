@@ -11,11 +11,11 @@ function client() {
     send(id){this.watched=id}
     close(){this.onclose()}
   }
-  const open=runInNewContext(readFileSync('realtime.js','utf8')+'\n'+readFileSync('stream.js','utf8')+'\ncreateLiveStream',{
+  const open=runInNewContext(readFileSync('traffic.js','utf8')+'\n'+readFileSync('realtime.js','utf8')+'\n'+readFileSync('stream.js','utf8')+'\ncreateLiveStream',{
     WebSocket:Socket,URL,location:{href:'https://carte.test/'},Date:{now:()=>now},document:{hidden:false}
   });
   const stream=open('1');
-  const tick=(enabled=true)=>stream.tick(enabled,'123');
+  const tick=(enabled=true,connected=true)=>stream.tick(enabled,'123',connected);
   tick();
   return {tick,sockets,now,advance:ms=>{now+=ms},
     receive:frame=>sockets.at(-1).onmessage({data:JSON.stringify({version:'1',at:now,...frame})})};
@@ -75,4 +75,45 @@ test('Le navigateur accepte le changement de source sans rajeunir le bulletin',(
   advance(36000);
   receive({trips:{a:{at:now+36000}}});
   assert.equal(tick().trips.get('a').at,now+36000);
+});
+
+test('Une perte de réseau conserve les prévisions valides et leur date mais pas au-delà de 90 s',()=>{
+  const {now,receive,tick,advance,sockets}=client();
+  receive({trips:{a:{at:now-20000}}});
+  advance(5000);
+  assert.equal(tick(true,false).available,true);
+  assert.equal(tick(true,false).trips.get('a').at,now-20000);
+  assert.equal(sockets.length,1);
+  assert.equal(tick().available,true);
+  assert.equal(sockets.length,2);
+  advance(65000);
+  assert.equal(tick(true,false).available,false);
+});
+
+test('Une connexion silencieuse est remplacée avant expiration, les anciens messages sont ignorés',()=>{
+  const {now,receive,tick,advance,sockets}=client();
+  receive({trips:{a:{at:now-50000}}});
+  advance(22000);
+  receive({roadOnly:true,at:now,trips:{},traffic:{timestamp:now+22000,roads:[]}});
+  advance(9000);
+  assert.ok(tick().available);
+  advance(3000);
+  assert.equal(tick().trips.size,1);
+  assert.equal(sockets.length,2);
+  receive({snapshot:true,trips:{a:{at:now+34000},b:{at:now+34000}}});
+  sockets[0].onmessage({data:JSON.stringify({version:'1',at:now+34000,trips:{a:null}})});
+  advance(10000);
+  assert.equal(tick().trips.size,2);
+});
+
+test('Le trafic est valable cinq minutes indépendamment de l’âge du lot des bus',()=>{
+  const {now,receive,tick,advance}=client();
+  receive({snapshot:true,at:now-120000,trips:{a:{at:now-120000}},traffic:{timestamp:now-120000,roads:[]}});
+  assert.equal(tick().available,false);
+  assert.equal(tick().traffic?.timestamp,now-120000);
+  receive({traffic:{timestamp:now-60000,roads:[]}});
+  receive({trips:{},traffic:{timestamp:now-150000,roads:[]}});
+  assert.equal(tick().traffic.timestamp,now-60000);
+  advance(240000);
+  assert.equal(tick().traffic,null);
 });

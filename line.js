@@ -310,7 +310,7 @@
   }
   async function refreshBoard(stop) {
     if(stream) {
-      const live=stream.tick(online(),stop.id);
+      const live=stream.tick(enabled,stop.id,navigator.onLine);
       const result=mergeNationalBoard(routes,live,stop.name,Date.now());
       board=result?.rows||null;
       boardAt=result?.at||0;
@@ -477,14 +477,14 @@
     }
     const shown=visible();
     if(online()) requireEstimate=true;
-    const roadsEnabled=online() && $('traffic').checked;
-    const live=stream?.tick(online(),panel.watch||choice?.stop?.id||(choice?.key?'@'+choice.key:''));
+    const roadsEnabled=enabled && (stream || navigator.onLine) && $('traffic').checked;
+    const live=stream?.tick(enabled,panel.watch||choice?.stop?.id||(choice?.key?'@'+choice.key:''),navigator.onLine);
     if(live?.archive && (!archive || live.archive.dates.at(-1)>=archive.dates.at(-1))) archive=live.archive;
     if(panel.open && online()) panel.revise(live?.board);
     if(live && document.hidden) return;
     if(!stream && roadsEnabled) traffic.refresh();
     const roads=roadsEnabled?(live?live.traffic:traffic.current()):null;
-    const model=online() && live?.model && live.model.slot===travelSlot(date,minute)?live.model:null;
+    const model=enabled && live?.model && live.model.slot===travelSlot(date,minute)?live.model:null;
     const sharedLive=enabled && live?.available;
     if(filter && !sharedLive) for(const r of routes) if(r.number!==filter.number) r.runs=r.planned;
     const fallback=enabled && live && !sharedLive;
@@ -529,7 +529,7 @@
     $('roadLegend').hidden=!roads?.roads.length;
     const at=roads?clock.now(new Date(roads.timestamp)).slice(11,16):'';
     $('roadTime').textContent=at;
-    $('roadStatus').textContent=!$('traffic').checked?'Trafic désactivé.':!online()?'Connexion et prévisions requises.':
+    $('roadStatus').textContent=!$('traffic').checked?'Trafic désactivé.':!online() && !roads?'Connexion et prévisions requises.':
       !roads?'Aucune mesure récente disponible.':'Mesures de '+at+' · '+Object.keys(roads.flow).length+
         ' tronçons fluides exploitables · '+roads.roads.length+' ralentis ou denses.';
     active.sort((a,b)=>a.run.key.localeCompare(b.run.key));
@@ -551,6 +551,10 @@
     const trams=active.filter(v=>v.route.mode==='Tram').length;
     $('count').textContent=[trams<active.length||!trams?(active.length-trams)+' bus':'',
       trams?trams+' tram'+(trams>1?'s':''):''].filter(Boolean).join(' · ');
+    if(live?.reconnecting && covered) {
+      $('feedLabel').textContent=navigator.onLine?'Reconnexion…':'Hors ligne';
+      $('coverage').textContent+=' La carte utilise les dernières prévisions encore valides.';
+    }
     if(interrupted) {
       $('feedLabel').textContent='Direct interrompu';
       $('coverage').textContent='Positions masquées en attendant les prévisions. Les horaires restent disponibles aux arrêts.';
@@ -736,7 +740,7 @@
       // Recalculer ses départs à la demande, annulations comprises.
       if(filter && stream) {
         const now=Date.now();
-        const live=stream.tick(online(),panel.watch||choice?.stop?.id||(choice?.key?'@'+choice.key:''));
+        const live=stream.tick(enabled,panel.watch||choice?.stop?.id||(choice?.key?'@'+choice.key:''),navigator.onLine);
         for(const r of routes) if(r.number!==filter.number) r.runs=live.available?
           r.planned.map(run=>r.shared(run,live.trips.get(run.key),minute,now)):r.planned;
       }
