@@ -334,3 +334,38 @@ body.live {padding:0;overflow:hidden}
  .live #genevaTransitFlat .following[data-size=mid] #tracking {margin:5px 0}
  .live .following[data-size=mid] .board-row {min-height:40px;padding-block:2px}
 }
+
+/* Sélecteur des lignes. Garder le numéro et l'étoile visibles ensemble. */
+.live #linePicker {margin-top:12px;border-top:1px solid var(--edge);padding-top:10px}
+.live #lineTools,.live #lineModes {display:flex;align-items:center;gap:5px}
+.live #lineTools .lookup {border-radius:14px;padding:0 10px;gap:6px}
+.live #lineTools svg {width:16px}
+.live #lineSearch {height:36px}
+.live #lineModes {margin-top:7px}
+.live #genevaTransitFlat #lineModes button,.live #genevaTransitFlat #editFavorites {
+ padding:0 9px;min-height:34px;font-size:12px;border-radius:14px;color:var(--accent);
+ background:var(--paper);white-space:nowrap
+}
+.live #genevaTransitFlat #lineModes button {flex:1}
+.live #genevaTransitFlat #editFavorites {background:transparent}
+.live #genevaTransitFlat :is(#lineModes button,#editFavorites)[aria-pressed=true] {background:var(--accent);color:var(--surface)}
+.live #genevaTransitFlat #lines {max-height:min(30dvh,228px);overflow:auto;padding:3px 0;margin:6px 0 -3px;overscroll-behavior:contain}
+.live #genevaTransitFlat #lines button {position:relative;min-width:0;font-size:13px}
+.live #genevaTransitFlat #lines button.favorite::after {
+ content:"★";font-size:10px;position:absolute;top:3px;right:3px;color:inherit;line-height:1
+}
+.live #genevaTransitFlat #linePicker:has(#editFavorites[aria-pressed=true]) #lines {grid-template-columns:repeat(6,minmax(0,1fr))}
+.live #lineHint {margin:7px 0 0}
+@media(max-width:760px) {
+ .live header:not(.expanded) #linePicker {display:none}
+ .live header.expanded {position:relative;z-index:3;max-height:calc(100dvh - 26px);overflow:auto}
+ .live #genevaTransitFlat #lineModes button {min-height:39px;padding:0 5px}
+ .live #genevaTransitFlat #lines {max-height:min(32dvh,260px);grid-template-columns:48px repeat(6,minmax(0,1fr))}
+ .live #lineSearch {height:40px}
+ .live #genevaTransitFlat #linePicker #lines button {font-size:12px}
+}
+@media(max-width:370px) {
+ .live #genevaTransitFlat #lineModes {gap:3px}
+ .live #genevaTransitFlat #lineModes button {font-size:11px;padding:0 3px}
+ .live #genevaTransitFlat #lines {grid-template-columns:repeat(5,minmax(0,1fr))}
+}

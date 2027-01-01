@@ -9,19 +9,18 @@ function unpackRoute({profiles,trips,...route}) {
 
 function createCatalog(prepare) {
   // Les scripts intégrés du dossier source restent utilisables en file://.
-  const entries=geneva.lines || [line1,line5,line8,line10,line11,line12,line14,line15,line17,line18,line22,line25];
-  const colors=['#436ac7','#98620b','#187c9d','#048373','#c6562a','#b73e45','#35659d','#477b36','#96612e','#7249a6','#8654bc','#bd3a73'];
+  const entries=geneva.lines || offlineRoutes;
+  const order=new Map(entries.map((entry,i)=>[entry.number,i]));
   const pending=new Map();
   const routes=[];
   function install(entry,data) {
     data.color=entry.color;
     prepare(data);
     routes.push(data);
-    routes.sort((a,b)=>Number(a.number)-Number(b.number));
+    routes.sort((a,b)=>order.get(a.number)-order.get(b.number));
     entry.ready=true;
   }
-  entries.forEach((entry,i)=>{
-    entry.color=colors[i];
+  entries.forEach(entry=>{
     if(!entry.url) install(entry,entry);
   });
   async function fetchRoute(entry) {
@@ -31,11 +30,49 @@ function createCatalog(prepare) {
     if(data.version!==entry.version || data.number!==entry.number) throw Error('Horaires incompatibles');
     install(entry,unpackRoute(data));
   }
-  function load(list) {
-    return Promise.allSettled(list.filter(e=>!e.ready).map(entry=>{
-      if(!pending.has(entry)) pending.set(entry,fetchRoute(entry).finally(()=>pending.delete(entry)));
-      return pending.get(entry);
-    }));
+  // Quatre téléchargements au maximum. Une sélection explicite peut
+  // remonter dans la file même si le chargement général est en cours.
+  let running=0;
+  const queue=[];
+  function drain() {
+    while(queue.length && running<4) {
+      const task=queue.shift();
+      running++;
+      fetchRoute(task.entry).then(task.resolve,task.reject).finally(()=>{
+        pending.delete(task.entry);
+        running--;
+        drain();
+      });
+    }
   }
-  return {entries,routes,load};
+  function prioritize(list) {
+    if(!queue.length) return;
+    const rank=new Map(list.map((r,i)=>[r,i]));
+    queue.sort((a,b)=>(rank.get(a.entry)??Infinity)-(rank.get(b.entry)??Infinity));
+  }
+  function load(list,progress) {
+    const tasks=list.filter(e=>!e.ready).map(entry=>{
+      if(!pending.has(entry)) pending.set(entry,new Promise((resolve,reject)=>queue.push({entry,resolve,reject})));
+      const promise=pending.get(entry);
+      return progress?promise.then(progress):promise;
+    });
+    prioritize(list);
+    drain();
+    return Promise.allSettled(tasks);
+  }
+  return {entries,routes,load,prioritize};
+}
+
+// Index par tranches de cinq minutes. Conserver les objets originaux pour
+// les prochains départs et les trajets, même à cheval sur minuit.
+function serviceWindow(planned) {
+  const slots=new Map(),index=new Map();
+  for(const [i,run] of planned.entries()) {
+    index.set(run.key,i);
+    for(let k=Math.floor((run.begin-6)/5);k<=Math.floor((run.finish+12)/5);k++) {
+      if(!slots.has(k)) slots.set(k,[]);
+      slots.get(k).push(run);
+    }
+  }
+  return {index,at:minute=>slots.get(Math.floor(minute/5))||[]};
 }

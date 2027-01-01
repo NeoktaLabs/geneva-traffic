@@ -1,6 +1,7 @@
 // Genève, OTC_AMENAG_TRANSPORT_COLLECTIF. Raccord directionnel aux tracés TPG.
 // Chaque intervalle [début, fin, exposition] désigne des arêtes de la polyligne.
-import {readFileSync,writeFileSync,readdirSync} from 'node:fs';
+import {network} from './network.mjs';
+import {readFileSync,writeFileSync} from 'node:fs';
 const layer=JSON.parse(readFileSync('.cache/lanes.json'));
 if(layer.spatialReference?.wkid!==2056 || !layer.features?.length || layer.exceededTransferLimit)
   throw Error('Couche des aménagements TC incomplète');
@@ -70,8 +71,8 @@ function portions(path,protection) {
 }
 const lines={};
 let version;
-for(const name of readdirSync('data').filter(f=>/^line\d+\.js$/.test(f)).sort()) {
-  const source=readFileSync('data/'+name,'utf8');
+for(const {file} of network) {
+  const source=readFileSync(file,'utf8');
   const route=JSON.parse(source.slice(source.indexOf('=')+1,source.lastIndexOf(';')));
   version??=route.version;
   if(route.version!==version) throw Error('Éditions GTFS incompatibles');

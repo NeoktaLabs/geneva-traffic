@@ -50,8 +50,13 @@ function plan(lines,stations,subscriptions,state,now) {
   return {eligible,boards,origins,minutes,select(needed) {
     const active=trips.filter(needed),other=secondary.filter(needed);
     const selected=new Set(active.filter(job=>subscriptions.has('@'+job.run.key)).slice(0,6));
+    // Une part plafonnée pour les lignes consultées. Conserver la rotation
+    // par ancienneté, y compris si tout le réseau reçoit des demandes.
+    const preferred=new Set(active.filter(job=>!selected.has(job) &&
+      subscriptions.has('#'+job.line.route.number)).slice(0,10));
     // Garder une place pour détecter notamment un retard après la fin théorique.
-    const ordered=[...selected,...other.slice(0,1),...active.filter(job=>!selected.has(job)),...other.slice(1)];
+    const ordered=[...selected,...preferred,...other.slice(0,1),
+      ...active.filter(job=>!selected.has(job) && !preferred.has(job)),...other.slice(1)];
     return {trips:ordered.slice(0,45-boards.length),selected:selected.size};
   }};
 }

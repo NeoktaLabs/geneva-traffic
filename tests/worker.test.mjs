@@ -93,7 +93,10 @@ test('Pages vers Worker · une seule collecte, vérification de l’origine et d
   const subscribe=()=>new Promise((resolve,reject)=>{
     const ws=new WebSocket(url,{origin:base.origin});
     ws.on('error',reject);
-    ws.on('open',()=>ws.send('8592843'));
+    ws.on('open',()=>{
+      ws.send('8592843');
+      ws.send('#'+catalog[0].number);
+    });
     ws.on('message',data=>{
       const frame=JSON.parse(data);
       if(frame.board?.rows?.length===18) resolve(ws);
@@ -113,7 +116,8 @@ test('Pages vers Worker · une seule collecte, vérification de l’origine et d
   assert.equal(board.id,'8592843');
   a.send('@inconnu/'+catalog[0].start);
   await new Promise(resolve=>a.on('close',code=>{assert.equal(code,1008);resolve()}));
-  b.close();
+  b.send('#inconnue');
+  await new Promise(resolve=>b.on('close',code=>{assert.equal(code,1008);resolve()}));
 });
 
 test('Démarrage à froid · une seule lecture routière pour deux cartes, sans attendre les bus ni le cron',{timeout:6000},async t=>{

@@ -1,0 +1,14 @@
+[
+  {"number":"1", "color":"#436ac7","ends":["Jardin Botanique","Hôpital Trois-Chêne"]},
+  {"number":"5", "color":"#98620b","ends":["Terminal","Vallard"]},
+  {"number":"8", "color":"#187c9d","ends":["Veyrier, douane","Palexpo"]},
+  {"number":"10","color":"#048373","ends":["Rive","Terminal"]},
+  {"number":"11","color":"#c6562a","ends":["Eaux-Vives, gare","Jardin Botanique"]},
+  {"number":"12","color":"#b73e45","ends":["Moillesulaz","Bachet, gare"]},
+  {"number":"14","color":"#35659d","ends":["Gravière","Vailly"]},
+  {"number":"15","color":"#477b36","ends":["Nations","ZIPLO"]},
+  {"number":"17","color":"#96612e","ends":["Perrier-Aubrac","Pont-Rouge, gare"]},
+  {"number":"18","color":"#7249a6","ends":["CERN","Palettes"]},
+  {"number":"22","color":"#8654bc","ends":["Rondeau","Jardin Botanique"]},
+  {"number":"25","color":"#bd3a73","ends":["Jardin Botanique","Vallard"]}
+]

@@ -32,12 +32,15 @@ def minutes(value):
     return hour * 60 + minute
 
 
-numbers = {'1', '5', '8', '10', '11', '22', '25', '12', '14', '15', '17', '18'}
+numbers = {line['number'] for line in json.loads(Path('network.json').read_text())}
 feed = next(rows('feed_info'))
 start, end = day(feed['feed_start_date']), day(feed['feed_end_date'])
 agency, = (a for a in rows('agency') if a['agency_name'] == 'Transports Publics Genevois')
-routes = {r['route_id']:r['route_short_name'] for r in rows('routes')
-          if r['agency_id'] == agency['agency_id']}
+agency_routes = [r for r in rows('routes') if r['agency_id'] == agency['agency_id']]
+routes = {r['route_id']:r['route_short_name'] for r in agency_routes}
+trams = {r['route_short_name'] for r in agency_routes if r['route_type'] in ('0', '900')}
+if numbers - set(routes.values()):
+    raise ValueError('Lignes inconnues ' + str(numbers - set(routes.values())))
 all_trips = {t['trip_id']: t for t in rows('trips', routes)}
 trips = {key: dict(service=t['service_id'], direction=int(t['direction_id']),
                    headsign=t['trip_headsign'], sjyid=t['original_trip_id'], calls=[])
@@ -66,9 +69,11 @@ for r in rows('stop_times', all_trips):
                                          minutes(r['arrival_time']), minutes(r['departure_time']),
                                          r['pickup_type'] != '1'])
 stop_ids = set()
-for t in trips.values():
-    assert len(t['calls']) >= 2
-    t['calls'] = [call[1:] for call in sorted(t['calls'])]
+for trip_id, t in trips.items():
+    calls = sorted(t['calls'])
+    if len(calls) < 2 or any(call[0] != i for i, call in enumerate(calls, 1)):
+        raise ValueError('Séquence GTFS-RT incompatible pour ' + trip_id)
+    t['calls'] = [call[1:] for call in calls]
     stop_ids.update(call[0] for call in t['calls'])
 stops = {}
 stations = {}
@@ -86,12 +91,23 @@ assert stops.keys() == stop_ids
 (cache / 'stations.json').write_text(json.dumps(list(stations.values()),ensure_ascii=False))
 for number in sorted(numbers):
     selected = {key:t for key,t in trips.items() if routes[all_trips[key]['route_id']]==number}
+    if not selected:
+        raise ValueError('Aucune course pour ' + number)
     ids = {c[0] for t in selected.values() for c in t['calls']}
     used = {t['service'] for t in selected.values()}
     data = dict(start=start.isoformat(),end=end.isoformat(),version=feed['feed_version'],
                 routes=sorted(r for r,n in routes.items() if n==number),
                 calendars={k: ''.join(v) for k,v in calendars.items() if k in used},
                 trips=selected,stops={k:v for k,v in stops.items() if k in ids})
+    if number in trams:
+        data['mode'] = 'Tram'
     (cache / f'schedule{number}.json').write_text(json.dumps(data,ensure_ascii=False))
 with zipfile.ZipFile(cache / 'lines.zip') as archive:
     (cache / 'lines.json').write_bytes(archive.read('TPG_LIGNES.geojson'))
+
+
+# Recenser aussi les lignes non activées, sans embarquer leurs horaires dans la carte.
+inventory = [dict(number=n, mode='Tram' if n in trams else 'Bus',
+                  routes=sorted(r for r, name in routes.items() if name == n))
+             for n in sorted(set(routes.values()))]
+(cache / 'agency.json').write_text(json.dumps(dict(version=feed['feed_version'], lines=inventory)))

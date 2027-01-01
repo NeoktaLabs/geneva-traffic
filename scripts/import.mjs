@@ -1,6 +1,7 @@
 import {readFileSync, writeFileSync} from 'node:fs';
 import {VectorTile} from '@mapbox/vector-tile';
 import {PbfReader} from 'pbf';
+import {network as registry,offlineScripts,offlineData} from './network.mjs';
 import {project} from './geo.mjs';
 
 const read = name => JSON.parse(readFileSync('.cache/' + name + '.json'));
@@ -16,7 +17,8 @@ function graph(feature) {
     if (!points.has(key)) points.set(key, {xy:[x,y], links:new Set()});
     return points.get(key);
   }
-  for (const part of feature.geometry.coordinates) {
+  const {type,coordinates}=feature.geometry;
+  for (const part of type==='LineString'?[coordinates]:coordinates) {
     let a = vertex(...project(...part[0]));
     for (const coord of part.slice(1)) {
       const end = project(...coord);
@@ -63,7 +65,10 @@ function shortest(points, start, end) {
 
 const lines = read('lines').features;
 function route(number, destination) {
-  return graph(lines.find(f => f.properties.LIGNE===number && f.properties.DIRECTION.endsWith(destination)));
+  const matches=lines.filter(f=>f.properties.LIGNE===number && f.properties.DIRECTION.endsWith(destination));
+  const found=matches.length>1?matches.filter(f=>f.properties.TYPE_SERVICE==='SERVICE DE LIGNE'):matches;
+  if(found.length!==1) throw Error('Vérifier le tracé SITG '+number+' vers '+destination);
+  return graph(found[0]);
 }
 const servette = route('14','Vailly');
 const jonction = route('02','Plage');
@@ -88,20 +93,39 @@ function pommierLink(main,a,b) {
   // Découper le trajet au nœud commun sans modifier les graphes des autres lignes.
   return [null,'22',[...shortest(main,a.xy,exit.xy),...shortest(pommierG,entry.xy,b.xy).slice(1)]];
 }
-const destinations = {
-  1:['Jardin Botanique','Hôpital Trois-Chêne'],
-  5:['Terminal','Vallard'],8:['Veyrier, douane','Palexpo'],10:['Rive','Terminal'],
-  11:['Eaux-Vives, gare','Jardin Botanique'],22:['Rondeau','Jardin Botanique'],
-  25:['Jardin Botanique','Vallard'],
-  12:['Moillesulaz','Bachet, gare'],14:['Gravière','Vailly'],15:['Nations','ZIPLO'],
-  17:['Perrier-Aubrac','Pont-Rouge, gare'],18:['CERN','Palettes']
-};
-for (const [number, ends] of Object.entries(destinations)) {
+// Raccorder uniquement les coupures vérifiées sur le tracé du bon sens.
+// Un changement de géométrie doit déclencher un nouvel examen.
+const bridges=[
+  ['11','Genève, Nations','Genève, Motta',[-337,142],[-362,201]],
+  ['15','Grand-Lancy, Place du 1er-Août','Grand-Lancy, Mairie de Lancy',[-1791,4529],[-1782,4509]],
+  ['15','Grand-Lancy, Mairie de Lancy','Lancy-Pont-Rouge, gare/Etoile',[-1658,4390],[-1661,4392]]
+];
+function repair(number,network,a,b) {
+  const cut=bridges.find(([n,x,y])=>n===number && a.name===x && b.name===y);
+  if(!cut) return;
+  const [u,v]=cut.slice(3).map(point=>network.find(p=>distance(p.xy,point)===0 && p.links.size===1));
+  if(!u || !v || distance(u.xy,v.xy)>65) throw Error('Raccord à contrôler '+number+' '+a.name);
+  const first=shortest(network,a.xy,u.xy),last=shortest(network,v.xy,b.xy);
+  if(!first || !last) throw Error('Tracé interrompu '+number+' '+a.name);
+  return [...first,...last];
+}
+function destination(shape,trips,dir) {
+  const votes=new Map();
+  for(const t of Object.values(trips)) if(t.direction===dir)
+    votes.set(t.headsign,(votes.get(t.headsign)||0)+1);
+  const ends=lines.filter(f=>f.properties.LIGNE===shape).map(f=>f.properties.DIRECTION);
+  for(const [name] of [...votes].sort((a,b)=>b[1]-a[1])) {
+    const matches=ends.filter(end=>end===name || end.endsWith(', '+name));
+    if(matches.length===1) return matches[0];
+  }
+  throw Error('Destination SITG ambiguë pour '+shape+' sens '+dir+' · préciser ends dans network.json');
+}
+for (const {number,key:variable,shape,ends} of registry) {
   const schedule = read('schedule'+number);
   const {stops,trips} = schedule;
   const name = id => stops[id].name.split(', ').at(-1);
   for (const stop of Object.values(stops)) stop.xy = project(stop.lon, stop.lat);
-  const main = ends.map(end=>route(number.padStart(2,'0'),end));
+  const main = [0,1].map(dir=>route(shape,ends?.[dir]??destination(shape,trips,dir)));
   const patterns = [], segments = [];
   const segmentIds = new Map();
   function section(a,b,dir) {
@@ -112,15 +136,17 @@ for (const [number, ends] of Object.entries(destinations)) {
       const detour=['5','8'].includes(number) ? pommierLink(main[dir],stops[a],stops[b]) : null;
       const source = detour?.[1] ?? (viaServette ? '14' : viaJonction ? '02' : number);
       const network=detour?.[0] ?? (viaServette ? servette : viaJonction ? jonction : main[dir]);
-      const path = detour?.[2] ?? shortest(network,stops[a].xy,stops[b].xy);
+      const regular = detour?.[2] ?? shortest(network,stops[a].xy,stops[b].xy);
+      const path = regular ?? (dir===0 && repair(number,network,stops[a],stops[b]) || null);
       const gap = path ? Math.max(...path.slice(1).map((p,i)=>distance(path[i],p))) : Infinity;
       const length = path?.slice(1).reduce((d,p,i)=>d+distance(p,path[i]),0);
       if(detour && gap>30) throw Error('Raccord du Pommier à contrôler, écart de '+Math.ceil(gap)+' m');
+      if(path && !regular && gap>65) throw Error('Écart trop important '+number+' '+name(a));
       if (gap>150 || length>distance(stops[a].xy,stops[b].xy)*2.8+150) {
         console.log('Raccord indicatif',number,dir,name(a),name(b),Math.round(gap),Math.round(length));
         segmentIds.set(key,segments.push({source:null,path:[stops[a].xy,stops[b].xy]})-1);
       } else {
-        segmentIds.set(key,segments.push({source,path})-1);
+        segmentIds.set(key,segments.push({source:regular?source:'raccord',path})-1);
       }
     }
     return segmentIds.get(key);
@@ -155,8 +181,7 @@ for (const [number, ends] of Object.entries(destinations)) {
     t.times = t.calls.map(([,a,d,pickup])=>[a,d,pickup ? 1 : 0]);
     delete t.calls;
   }
-  const tram=['12','14','15','17','18'].includes(number);
-  save('line'+number,{number,...(tram?{mode:'Tram'}:{}),...schedule,segments,patterns});
+  save(variable,{number,mode:schedule.mode,...schedule,segments,patterns});
 
 }
 
@@ -201,3 +226,7 @@ const stations=read('stations').map(({id,name,points,platforms})=>{
   return {id,name,xy,quays};
 });
 save('geneva',{tiles,region,stations,grid});
+
+writeFileSync('data/offline.js',offlineData());
+const html=readFileSync('index.html','utf8');
+writeFileSync('index.html',html.replace(/(?:  <script defer src="data\/(?:line[A-Za-z0-9]+|offline)\.js"><\/script>\n)+/,offlineScripts()+'\n'));

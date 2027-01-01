@@ -17,7 +17,7 @@ function client() {
   const stream=open('1');
   const tick=(enabled=true,connected=true)=>stream.tick(enabled,'123',connected);
   tick();
-  return {tick,sockets,now,advance:ms=>{now+=ms},
+  return {tick,hint:stream.hint,sockets,now,advance:ms=>{now+=ms},
     receive:frame=>sockets.at(-1).onmessage({data:JSON.stringify({version:'1',at:now,...frame})})};
 }
 
@@ -116,4 +116,22 @@ test('Le trafic est valable cinq minutes indépendamment de l’âge du lot des 
   assert.equal(tick().traffic.timestamp,now-60000);
   advance(240000);
   assert.equal(tick().traffic,null);
+});
+
+test('Lignes à privilégier · compatibilité, cadence et suppression des doublons',()=>{
+  const {hint,receive,advance,sockets}=client();
+  const ws=sockets[0],sent=[];
+  ws.readyState=1;
+  ws.send=value=>sent.push(value);
+  hint(['5']);
+  assert.deepEqual(sent,[]);
+  receive({watchLines:true,trips:{}});
+  hint(['5','30+']);
+  hint(['12']);
+  advance(10000);
+  hint(['5','30+']);
+  hint(['12']);
+  advance(10000);
+  hint([]);
+  assert.deepEqual(sent,['#5,30+','#12','#']);
 });

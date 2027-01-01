@@ -105,7 +105,7 @@ export class TravelTimes extends DurableObject {
       })();
     }
     try {await this.waking} catch(error) {this.waking=null;throw error}
-    this.initial??=JSON.stringify({version:this.version,watchTrips:true,snapshot:true,
+    this.initial??=JSON.stringify({version:this.version,watchTrips:true,watchLines:true,snapshot:true,
       editionMismatch:this.live.national?.status==='edition',at:this.live.at,trips:this.live.trips,
       traffic:this.live.traffic,model:this.live.model});
     send(server,this.initial);
@@ -117,14 +117,22 @@ export class TravelTimes extends DurableObject {
     const now=Date.now();
     const last=ws.deserializeAttachment();
     const trip=typeof id==='string' && id.length<=128 && /^@([^/]+)\/\d{4}-\d\d-\d\d$/.exec(id);
+    const hint=typeof id==='string' && id.startsWith('#');
+    const lines=hint && id.length<=80 && id.length>1?id.slice(1).split(','):[];
     // Seules les courses déjà retenues par le calendrier peuvent être priorisées.
-    if(trip ? !this.lines.some(line=>Object.hasOwn(line.route.trips,trip[1])) :
+    if(hint ? id.length>80 || lines.length>8 || lines.some(n=>!this.lines.some(l=>l.route.number===n)) :
+       trip ? !this.lines.some(line=>Object.hasOwn(line.route.trips,trip[1])) :
        typeof id!=='string' || id.length>12 || (id && !this.stations.byId.has(id))) {
       ws.close(1008,'Arrêt ou course inconnus');return;
     }
     const count=last && now-last.start<60000 ? last.count+1 : 1;
     if(count>30) {ws.close(1008,'Trop de changements');return}
-    ws.serializeAttachment({day:last?.day,id,start:count===1?now:last.start,count});
+    const state={...last,start:count===1?now:last.start,count};
+    if(hint) {
+      ws.serializeAttachment({...state,lines:[...new Set(lines)]});
+      return;
+    }
+    ws.serializeAttachment({...state,id});
     if(!id || trip) return;
     const live=this.live??await this.ctx.storage.get('live');
     const board=live?.boards[id];
@@ -147,7 +155,12 @@ export class TravelTimes extends DurableObject {
     const saved=this.live??await storage.get('live');
     const live=saved?.version===this.version ? saved : freshState(this.version);
     this.live=live;
-    const subscriptions=new Set(clients.map(s=>s.deserializeAttachment()?.id).filter(Boolean));
+    const subscriptions=new Set();
+    for(const socket of clients) {
+      const {id,lines=[]}=socket.deserializeAttachment()||{};
+      if(id) subscriptions.add(id);
+      for(const number of lines) subscriptions.add('#'+number);
+    }
     const limit=await storage.get('retryAt');
     live.retryAt=Math.max(live.retryAt,limit||0);
     const publishReady=({changed,boards})=>{

@@ -27,7 +27,21 @@ function createLiveStream(version,onUpdate) {
       try {socket.send(watched.startsWith('@') && !watchTrips?'':watched)} catch {failed(socket)}
     }
   }
+  let watchLines=false,sent='',nextHint=0;
+  function hint(numbers) {
+    if(!watchLines || socket?.readyState!==1 || Date.now()<nextHint) return;
+    const value=numbers.slice(0,8).join(',');
+    if(value===sent) return;
+    try {
+      socket.send('#'+value);
+      sent=value;
+      nextHint=Date.now()+10000;
+    } catch {failed(socket)}
+  }
   function open(now) {
+    watchLines=false;
+    sent='';
+    nextHint=0;
     watchTrips=false;
     started=now;
     const url=new URL('/api/live',location.href);
@@ -51,6 +65,7 @@ function createLiveStream(version,onUpdate) {
         }
         if(frame.version!==version) {failed(ws);return}
         // Un ancien Worker n'accepte que les identifiants d'arrêt.
+        if(frame.watchLines) watchLines=true;
         if(frame.watchTrips && !watchTrips) {
           watchTrips=true;
           if(watched.startsWith('@')) subscribe();
@@ -124,5 +139,5 @@ function createLiveStream(version,onUpdate) {
       reconnecting:enabled && lastData>0 && (!socket || received<started),
       connecting:!!socket && now-started<15000 && !lastData};
   }
-  return {tick};
+  return {tick,hint};
 }

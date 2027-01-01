@@ -145,3 +145,20 @@ test('Diffusion anticipée · le 22 attend son tableau en retard, les autres ré
   for(const key of Object.keys(first.changed)) assert.ok(!(key in final.changed));
   for(const id of Object.keys(first.boards)) assert.ok(!(id in final.boards));
 });
+
+test('Secours · la course suivie précède les favoris et les lignes visibles dans un lot borné',async()=>{
+  const line=lines.find(l=>l.route.number==='22');
+  const run=line.schedule.day('2027-01-12',null).find(r=>r.begin<=1020 && r.finish>1023);
+  const preferred=lines.find(l=>l.route.number==='25');
+  const state=freshState('test'),calls=[];
+  await collect(lines,stations,new Set([...ids,'@'+run.key,'#25']),state,now,async url=>{
+    calls.push(url);
+    return Response.json({trips:[],station:{id:new URL(url).searchParams.get('id')},stationboard:[]});
+  });
+  const trips=calls.filter(url=>!url.includes('stationboard')).map(url=>new URL(url).searchParams.get('id'));
+  assert.ok(calls.length<=45);
+  assert.equal(trips[0],run.id);
+  assert.ok(preferred.route.trips[trips[1]]);
+  assert.ok(trips.some(id=>lines[0].route.trips[id]));
+  assert.equal(trips.length,new Set(trips).size);
+});

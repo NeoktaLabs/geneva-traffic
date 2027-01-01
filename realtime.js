@@ -343,7 +343,7 @@ function createRealtime(route,schedule,sharedPool) {
       }
       return {runs:adjusted,loading,failed};
     }
-    return {read};
+    return {read,keys:()=>cache.keys()};
   }
   return {create,decode,apply,originAt,shared};
 }

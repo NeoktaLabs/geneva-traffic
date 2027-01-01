@@ -81,11 +81,11 @@ function setupMobile($,map) {
       expand(false);
       for(const panel of panels) snap(panel,panel.id==='planner'?2:1,false);
     },
-    filter(route) {
-      toggle.querySelector('span').textContent=route?.number || 'Lignes';
-      toggle.setAttribute('aria-label',route?'Lignes · ligne '+route.number:'Lignes · toutes les lignes');
-      toggle.classList.toggle('filtered',!!route);
-      toggle.style.setProperty('--color',route?.color || 'var(--accent)');
+    filter(route,label) {
+      toggle.querySelector('span').textContent=route?.number || label || 'Lignes';
+      toggle.setAttribute('aria-label',route?'Lignes · ligne '+route.number:'Lignes · '+(label||'toutes les lignes'));
+      toggle.classList.toggle('filtered',!!route || !!label);
+      toggle.style.setProperty('--color',route?.color || '#116e64');
     }
   };
 }
