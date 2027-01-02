@@ -131,3 +131,15 @@ test('Animation · préserver les virages, les arrêts et la vitesse le long du 
   assert.equal(vehicleFrames(a,at([8,55],1,2),1),null);
   assert.equal(vehicleFrames(a,a,1),null);
 });
+
+test('Une petite correction GTFS-RT suit la géométrie en sens inverse uniquement sur le même tronçon',()=>{
+  const route={segments:[{path:[[0,0],[10,0],[10,10]]}]};
+  const pattern={links:[0]};
+  const at=(xy,pathIndex,received,progress)=>({route,run:{pattern,key:'a',source:'gtfs-rt',received},xy,pathIndex,next:1,progress});
+  const first=at([10,5],2,100,0.75),second=at([5,0],1,30100,0.25);
+  const frames=vehicleFrames(first,second,1);
+  assert.deepEqual(JSON.parse(JSON.stringify(frames)),[
+    {x:5,y:5,offset:0},{x:5,y:0,offset:.5},{x:0,y:0,offset:1}
+  ]);
+  assert.equal(vehicleFrames(first,at([5,0],1,100,0.25),1),null);
+});

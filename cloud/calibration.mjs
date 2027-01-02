@@ -26,12 +26,12 @@ export function projections(lines,live,archive,now,monitor=false) {
       if(!pos || pos.waiting || now-packet.at>=30000) continue;
       const i=pos.next-1;
       const at=Math.round((minute-run.shift)*60);
-      const {eta,correction,slot}=estimateCalls({...pos,route:line.route},minute,traffic,live.model,archive,true);
+      const {eta,correction,slot,neutral,impact}=estimateCalls({...pos,route:line.route},minute,traffic,live.model,archive,true);
       if(eta-at<10) continue;
       const rows=byDate.get(run.serviceDate)||[];
       const link=run.direction+'-'+run.pattern.links[i];
       rows.push([line.route.number,link,Math.round(run.times[i][1]*60),at,eta,correction,slot,
-        Math.round(current.times[i+1][0]*60)]);
+        Math.round(current.times[i+1][0]*60),neutral,impact]);
       byDate.set(run.serviceDate,rows);
     }
   }
@@ -92,7 +92,9 @@ export function validArchive(data,lines,today) {
           } else if(type==='origins') {
             if(![3,4].includes(v.length) || v[0]<0 || v[0]>150 || !Number.isInteger(v[2]) ||
                v[2]<0 || v[2]>1000 || v[3]>100) return false;
-          } else if(v.length!==3 || Math.abs(v[0])>20) return false;
+          } else if(![3,5].includes(v.length) || Math.abs(v[0])>20 ||
+              !Number.isInteger(v[2]) || v[2]<0 || v[2]>1000 ||
+              (v.length===5 && (!Number.isInteger(v[3]) || v[3]<0 || v[3]>70 || v[4]>75))) return false;
         }
       }
     }

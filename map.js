@@ -5,16 +5,26 @@ function remainingLinks(bus) {
   return run.pattern.links.slice(next-1).map((id,k)=>{
     const segment=route.segments[id];
     const path=k===0?[xy,...segment.path.slice(pathIndex)]:segment.path;
-    return {path,color:route.color,approx:segment.source!==route.number};
+    return {path,color:route.color,approx:segment.source!==route.number,
+      beyond:bus.target!=null && next+k>bus.target};
   });
 }
 
 // Passer par les sommets de la polyligne, même au franchissement d'un
-// quai. Une correction en arrière ou un saut de plusieurs secondes se
-// dessine directement, sans simuler un trajet à travers les immeubles.
+// quai. Une nouvelle publication peut corriger brièvement la position
+// dans les deux sens. Ne jamais animer une extrapolation ni couper un virage.
 function vehicleFrames(previous,bus,scale) {
   if(!previous || previous.run.key!==bus.run.key || previous.run.pattern!==bus.run.pattern ||
     bus.next<previous.next || bus.next>previous.next+1) return null;
+  const correction=bus.run.source==='gtfs-rt' && previous.run.source==='gtfs-rt' &&
+    bus.run.received>previous.run.received && bus.run.received-previous.run.received<90000;
+  if(correction && previous.next===bus.next && previous.progress>bus.progress) {
+    // Inverser les sommets de la portion corrigée, dans le repère d'arrivée.
+    const frames=vehicleFrames(bus,previous,scale);
+    if(!frames) return null;
+    const origin=frames[0];
+    return frames.reverse().map(f=>({x:f.x-origin.x,y:f.y-origin.y,offset:1-f.offset}));
+  }
   const points=[previous.xy];
   for(let i=previous.next;i<=bus.next;i++) {
     const {path}=bus.route.segments[bus.run.pattern.links[i-1]];
@@ -39,7 +49,7 @@ function vehicleFrames(previous,bus,scale) {
     }
     frames.push({x:(x-bus.xy[0])*scale,y:(y-bus.xy[1])*scale,offset:length});
   }
-  if(length*scale<.1 || length>32) return null;
+  if(length*scale<.1 || length>(correction?80:32)) return null;
   for(const frame of frames) frame.offset/=length;
   return frames;
 }
@@ -310,7 +320,7 @@ function createMap(root, selectStop, short, selectQuay, paintVehicle) {
     }
     if(!preview && highlighted) {
       const {run,next,route,pathIndex,xy}=highlighted;
-      ctx.globalAlpha=.23;
+      ctx.globalAlpha=.18;
       ctx.lineWidth=3/scale;
       ctx.strokeStyle=route.color;
       for(let i=0;i<next;i++) {
@@ -323,7 +333,7 @@ function createMap(root, selectStop, short, selectQuay, paintVehicle) {
       }
     }
     if(preview) drawPreview();
-    else for (const {path,approx,color,offsets} of links) {
+    else for (const {path,approx,color,offsets,beyond} of links) {
       ctx.beginPath();
       for(let i=0;i<path.length;i++) {
         const offset=offsets?.[i];
@@ -333,11 +343,12 @@ function createMap(root, selectStop, short, selectQuay, paintVehicle) {
       ctx.setLineDash(approx?[5/scale,6/scale]:[]);
       ctx.lineWidth=(highlighted?4.5:scale>.16?4:3)/scale;
       ctx.strokeStyle=color;
-      ctx.globalAlpha=highlighted ? .94 : .7;
+      ctx.globalAlpha=highlighted ? (beyond ? .3 : .94) : .7;
       ctx.stroke();
     }
     if(!preview && highlighted && links.length) {
-      const [x,y]=links.at(-1).path.at(-1);
+      const end=highlighted.target==null?links.length-1:highlighted.target-highlighted.next;
+      const [x,y]=links[end].path.at(-1);
       ctx.globalAlpha=1;
       ctx.beginPath();
       ctx.arc(x,y,6/scale,0,Math.PI*2);
@@ -417,7 +428,7 @@ function createMap(root, selectStop, short, selectQuay, paintVehicle) {
     const compact=!badge && scale<.25;
     const w=badge?28:compact?31:35,h=badge?28:compact?37:42;
     const offsets=[[0,0],[w,0],[-w,0],[0,h],[0,-h],[w,h],[-w,h],[w,-h],[-w,-h]];
-    if(!badge) offsets.push([2*w,0],[-2*w,0]);
+    if(!badge) offsets.push([2*w,0],[-2*w,0],[0,2*h],[0,-2*h],[2*w,h],[-2*w,h],[2*w,-h],[-2*w,-h]);
     const groups=[];
     const colors=selected?new Set(links.map(link=>link.color)):null;
     // Un ordre stable évite les échanges de place au prochain cycle réseau.
@@ -453,7 +464,8 @@ function createMap(root, selectStop, short, selectQuay, paintVehicle) {
       // du sens de marche. L’ancrage reste sur le tracé.
       const dxSide=Math.round(-Math.sin(v.bearing)*w),dySide=Math.round(Math.cos(v.bearing)*h);
       const candidates=badge?offsets:[offsets[0],[dxSide,dySide],[-dxSide,-dySide],...offsets.slice(1)];
-      const free=!muted && v!==highlighted && candidates.find(([dx,dy])=>{
+      // Libérer le voisinage du véhicule suivi, même pour les repères atténués.
+      const free=(!muted || highlighted) && v!==highlighted && candidates.find(([dx,dy])=>{
         const x=u+dx,y=t+dy;
         return x>=16 && x<=width-16 && y>=14 && y<=height-26 &&
           !reserved.some(([px,py,right])=>x>px-22 && x<px+right && Math.abs(y-py)<25) &&
@@ -482,7 +494,7 @@ function createMap(root, selectStop, short, selectQuay, paintVehicle) {
       }
       v.labelXY=[u+dx,t+dy];
       button.classList.toggle('overview',badge);
-      if(!muted) placed.add(u+dx,t+dy,[u+dx,t+dy]);
+      if(!muted || highlighted) placed.add(u+dx,t+dy,[u+dx,t+dy]);
       button.classList.toggle('compact',compact && v!==highlighted);
       button.classList.toggle('offset',!!(dx||dy));
       button.style.setProperty('--anchor-x',-dx+'px');
@@ -526,7 +538,9 @@ function createMap(root, selectStop, short, selectQuay, paintVehicle) {
       occupied.push([x-14,y-15,x+14,y+(overview()?15:26)]);
     }
     const terminal=highlighted && highlighted.route.stops[highlighted.run.pattern.ids.at(-1)].name;
-    const priority = [selected,terminal,'Genève, gare Cornavin','Genève, Bel-Air','Genève, Jardin Botanique',
+    const upcoming=highlighted && highlighted.route.stops[highlighted.run.pattern.ids[highlighted.next]].name;
+    const target=highlighted?.target!=null && highlighted.route.stops[highlighted.run.pattern.ids[highlighted.target]].name;
+    const priority = [selected,upcoming,target,terminal,'Genève, gare Cornavin','Genève, Bel-Air','Genève, Jardin Botanique',
       'Genève-Aéroport, Terminal','Carouge GE, Rondeau','Genève, Rive','Genève-Eaux-Vives, gare',
       'Thônex, Hôpital Trois-Chêne','Thônex, Vallard','Vernier, Bouchet','Genève, Nations','Grand-Lancy, Palettes',
       'Genève, Hôpital','Genève, Servette','Genève, Plainpalais','Genève, Jonction','Genève, Charmilles'];
@@ -541,6 +555,10 @@ function createMap(root, selectStop, short, selectQuay, paintVehicle) {
       const outside=nearby && position && !highlighted && !selected &&
         Math.hypot(s.xy[0]-position[0],s.xy[1]-position[1])>1000;
       const hidden = outside || (selected===s.name && quays.length>0 && scale>=.22) || !show || x<0 || y<0 || x>width || y>height;
+      const nextStop=upcoming===s.name,goal=target===s.name;
+      s.button.classList.toggle('upcoming',nextStop);
+      s.button.classList.toggle('ride-goal',goal);
+      if(nextStop || goal) s.button.style.setProperty('--ride-color',highlighted.route.color);
       const pressed=String(selected===s.name);
       if(s.button.getAttribute('aria-pressed')!==pressed) s.button.setAttribute('aria-pressed',pressed);
       if(s.button.hidden!==hidden) s.button.hidden=hidden;
@@ -811,7 +829,7 @@ function createMap(root, selectStop, short, selectQuay, paintVehicle) {
       vehicles=list;
       if(preview) return;
       const bus=key?list.find(b=>b.run.key===key):null;
-      const changed=bus?.run.key!==highlighted?.run.key || bus?.next!==highlighted?.next ||
+      const changed=bus?.target!==highlighted?.target || bus?.run.key!==highlighted?.run.key || bus?.next!==highlighted?.next ||
         bus?.xy[0]!==highlighted?.xy[0] || bus?.xy[1]!==highlighted?.xy[1];
       highlighted=bus;
       if(bus && !bus.painted) {paintVehicle(bus);bus.painted=true}

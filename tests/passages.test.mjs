@@ -79,3 +79,35 @@ test('Arrivées · trafic, allure des derniers tronçons et passages récents mo
   assert.deepEqual(locate(current).xy,[250,0]);
   assert.deepEqual(locate(pace).xy,[250,0]);
 });
+
+test('Suivi · le terminus exige une arrivée GTFS-RT explicite, récente et déjà échue',async()=>{
+  const {runInNewContext}=await import('node:vm');
+  const {readFileSync}=await import('node:fs');
+  const {rideStatus,rideCountdown}=runInNewContext(readFileSync('ride.js','utf8')+'\n({rideStatus,rideCountdown})');
+  assert.equal(rideStatus(current,4,now),'terminal');
+  assert.equal(rideStatus(current,3.9,now),'paused');
+  assert.equal(rideStatus(current,4,now+90000),'paused');
+  assert.equal(rideStatus({...current,source:'transport'},4,now),'paused');
+  const omitted=shared(run,{...packet,changes:[0,0,0,0,null]},4,now);
+  assert.equal(rideStatus(omitted,4,now),'paused');
+  assert.equal(rideStatus({...current,cancelled:true},4,now),'cancelled');
+  assert.equal(rideCountdown(151,2),2);
+  assert.equal(rideCountdown(149,3),3);
+  assert.equal(rideCountdown(131,3),2);
+  assert.equal(rideCountdown(59,1),0);
+});
+
+test('Les coefficients appris modifient la prévision, jamais le repère GTFS-RT',()=>{
+  const bus={...locate(current),route};
+  function eta(mix,weight) {
+    const archive={version:route.version,errors:{22:{all:{'0-2':[0,20,9,mix,weight]}}}};
+    const road={factor:()=>2};
+    const next=estimateCalls(bus,2.5,road,null,archive,true);
+    assert.equal(next.eta,estimateCalls(bus,2.5,road,null,archive)[3]);
+    return next.eta;
+  }
+  assert.equal(eta(0,70),180);
+  assert.equal(eta(60,0),180);
+  assert.ok(eta(60,70)>eta(40,45));
+  assert.deepEqual(locate(current).xy,[250,0]);
+});

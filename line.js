@@ -142,6 +142,7 @@
     $('search').value='';
     $('planner').hidden=$('details').hidden=true;
     choice=board=null;
+    ride.reset();
     $('tracking').hidden=true;
     $('details').classList.remove('vehicle-sheet');
     stopFollowing();
@@ -327,6 +328,9 @@
     $('rows').append(box);
   }
   const followButton=$('followVehicle');
+  const ride=createRidePanel({$,el,short,time,badge,entries,routes,load,incidents,notice,render,
+    follow:()=>{if(!choice.follow) followButton.click()}});
+
   function stopFollowing() {
     if(choice) choice.follow=false;
     map.stopTracking();
@@ -357,26 +361,30 @@
     const bus=active.find(b=>b.run.key===key);
     if(bus) map.fit();
   }
-  function showBus(bus,roads,model) {
+  function showBus(bus,roads,model,live,now) {
     const {route,run,next,waiting}=bus;
     const stop=i=>route.stops[run.pattern.ids[i]];
     const name=i=>short(stop(i).name);
     const arrivals=estimateCalls(bus,minute,roads,model,archive);
+    choice.ended=null;
+    ride.update(bus,arrivals,live,minute,now);
     const until=arrivals[next]-(minute-run.shift)*60;
+    choice.minutes=rideCountdown(until,choice.next===next?choice.minutes:null);
+    choice.next=next;
     const eta=i=>'≈ '+time(Math.round(arrivals[i]/60)+run.shift);
-    const countdown=until<60?'< 1 min':'Dans '+Math.round(until/60)+' min';
+    const countdown=choice.minutes?'Dans '+choice.minutes+' min':'< 1 min';
     const past=Array.from({length:next},(_,i)=>{
       const call=pastCall(run,i,minute);
       if(!call) return '—';
       const stamp=time(call.seconds/60+run.shift)+':'+String(call.seconds%60).padStart(2,'0');
       return (call.confirmed?'':'≈ ')+stamp;
     });
-    const signature=JSON.stringify([next,waiting,countdown,past,arrivals.map((_,i)=>eta(i)),incidents.skips(run.key)]);
+    const signature=JSON.stringify([next,waiting,ride.target,countdown,past,arrivals.map((_,i)=>eta(i)),incidents.skips(run.key)]);
     if(choice.signature===signature) return;
     choice.signature=signature;
     $('tracking').hidden=false;
     $('details').style.setProperty('--line',route.color);
-    heading('Vers '+short(run.headsign),waiting?'À l’arrêt · '+name(next-1):(route.mode||'Bus')+' '+route.number,route.number);
+    heading('Vers '+short(run.headsign),ride.destination?'Mon trajet':waiting?'À l’arrêt · '+name(next-1):(route.mode||'Bus')+' '+route.number,route.number);
     const station=stations.get(stop(next).name);
     const card=el(station?'button':'div',null,'next-call');
     if(station) {
@@ -658,7 +666,7 @@
     if(online()) requireEstimate=true;
     // Une fiche ou une correspondance peut desservir une ligne masquée.
     if(stream) {
-      const stop=choice?.stop?.name;
+      const stop=choice?.stop?.name||ride.destination;
       const wanted=new Set(wantedRoutes());
       const scope=panel.open || !$('planner').hidden || wanted.size===entries.length?[]:
         entries.filter(e=>wanted.has(e) || (stop && e.stops.includes(stop)) ||
@@ -759,14 +767,25 @@
     const visibleKeys=new Set(active.map(v=>v.run.key));
     for(const [key,b] of markers) if(!visibleKeys.has(key)) {b.remove();markers.delete(key)}
     for(const bus of active) bus.button=markers.get(bus.run.key);
-    map.update(active,choice?.key,choice?.follow,mode==='near');
-    if(choice?.key) {
-      const bus=active.find(b=>b.run.key===choice.key);
-      if(bus) showBus(bus,roads,model);
-      else {close();notice('Position momentanément indisponible.')}
-    } else if(choice?.stop) {
-      showBoard(choice.stop);
-    }
+    const bus=choice?.key && active.find(b=>b.run.key===choice.key);
+    if(bus) {
+      showBus(bus,roads,model,live,now);
+      bus.target=ride.target;
+    } else if(choice?.key) {
+      const entry=byKey.get(choice.key);
+      const run=entry?.r.current?.find(r=>r.key===choice.key);
+      const status=live?.editionMismatch?'paused':rideStatus(run,minute,now);
+      if(choice.signature && entry) heading('Vers '+short(entry.run.headsign),
+        (entry.r.mode||'Bus')+' '+entry.r.number,entry.r.number);
+      choice.signature=null;
+      choice.minutes=null;
+      if(status!=='paused' && choice.ended!==status) {
+        choice.ended=status;
+        stopFollowing();
+      }
+      ride.pause(choice.ended||status,choice.key);
+    } else if(choice?.stop) showBoard(choice.stop);
+    map.update(active,choice?.key,!!bus && choice.follow,mode==='near');
   }
   function openPlanner(id,stop) {
     close();
@@ -991,6 +1010,7 @@
   $('feed').onclick=()=>{
     pool.clear();
     enabled=!enabled;
+    if(!enabled && choice?.key) close();
     $('feed').textContent=enabled?'Passer aux horaires théoriques':'Activer les prévisions';
     $('about').close();
     boardAt=0;

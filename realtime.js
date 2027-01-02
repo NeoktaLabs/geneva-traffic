@@ -163,7 +163,7 @@ function createRealtime(route,schedule,sharedPool) {
     if(!packet || now-packet.at>=90000 || packet.at>now+30000) {
       return minute>=run.begin && minute<run.finish ? {...run,departureUncertain:true} : run;
     }
-    if(packet.cancelled) return {...run,cancelled:true};
+    if(packet.cancelled) return {...run,cancelled:true,source:packet.source,received:packet.at};
     if(packet.changes?.length!==run.times.length) return {...run,departureUncertain:true};
     const changes=packet.changes.map(c=>Array.isArray(c)?c:[c,c]);
     const times=packetTimes(run.times,changes,packet.source==='gtfs-rt');

@@ -58,14 +58,18 @@ function estimateCalls({route,run,next,progress,waiting},minute,roads,model,arch
     const normal=base?.[0]??(learned?learned.minutes*60:(planned[i+1][0]-planned[i][1])*60);
     return {normal:Math.max(10,normal),dwell:base?.[2],learned,key,slot};
   };
-  const pace=[];
+  let pace=0,weight=0;
   for(let i=Math.max(0,next-4);i<next-1;i++) {
     if(run.changes[i][1]==null || run.changes[i+1][0]==null) continue;
     const duration=(run.times[i+1][0]-run.times[i][1])*60;
-    if(duration>=10 && duration<=600) pace.push(duration/typical(i).normal);
+    if(duration>=10 && duration<=600) {
+      const importance=1/(next-1-i);
+      pace+=importance*duration/typical(i).normal;
+      weight+=importance;
+    }
   }
   const clamp=(x,min,max)=>Math.min(max,Math.max(min,x));
-  const ratio=pace.length?clamp(pace.reduce((a,b)=>a+b)/pace.length,.65,1.6):1;
+  const ratio=weight?clamp(pace/weight,.65,1.6):1;
   const result=[];
   let at=(minute-run.shift)*60;
   for(let i=next-1;i<run.pattern.links.length;i++) {
@@ -83,16 +87,23 @@ function estimateCalls({route,run,next,progress,waiting},minute,roads,model,arch
     const flow=factor===1?traffic?.fluid?.(segment)??1:factor;
     const recent=run.recent?.[i]??run.cross?.[i];
     const trend=recent>=10 && recent<=600?recent/normal:1;
-    const duration=normal*(1+.25*(ratio-1)+.3*(clamp(trend,.5,2)-1)+.45*(clamp(flow,.5,3)-1));
-    const predicted=at+Math.max(duration,learned?.slow?learned.minutes*60:0)*(first?1-progress:1);
+    const errors=archive?.version===route.version && archive?.errors?.[route.number];
+    const settings=errors?.[slot]?.[key]??errors?.all?.[key];
+    const mix=(settings?.[3]??40)/100,roadWeight=(settings?.[4]??45)/100;
+    // L'allure de ce véhicule renseigne surtout sur les prochains tronçons.
+    const influence=(weight ? .4 : 0)/(1+.35*(i-next+1));
+    const duration=normal*(1+influence*(ratio-1)+.3*(clamp(trend,.5,2)-1));
+    const remaining=first?1-progress:1;
+    const neutral=at+duration*remaining;
+    const impact=(Math.max(normal*clamp(flow,.5,3),learned?.slow?learned.minutes*60:0)-normal)*remaining;
+    const predicted=neutral+roadWeight*impact;
     const direct=run.times[i+1][0]*60;
-    const blended=run.changes[i+1][0]==null?predicted:direct+clamp(.4*(predicted-direct),-60,60);
-    const errors=first && archive?.version===route.version && archive?.errors?.[route.number];
-    const bias=errors?.[slot]?.[key]?.[0]??errors?.all?.[key]?.[0]??0;
+    const blended=run.changes[i+1][0]==null?predicted:direct+clamp(mix*(predicted-direct),-60,60);
+    const bias=first?settings?.[0]??0:0;
     const earliest=Math.round(at)+1;
     const base=Math.max(earliest,Math.round(blended));
     at=Math.max(earliest,base+clamp(bias,-20,20));
-    if(onlyNext) return {eta:at,correction:at-base,slot};
+    if(onlyNext) return {eta:at,correction:at-base,slot,neutral:Math.round(neutral),impact:Math.round(impact)};
     result[i+1]=at;
   }
   return result;

@@ -12,7 +12,7 @@ export function spread(values,center) {
 
 export function calibration() {
   const starts=new Map(),residuals=new Map();
-  function add(groups,row,slot,value) {
+  function add(groups,row,slot,value,pair) {
     const periods=[slot,'all'];
     if(groups===starts && Number.isFinite(row.start)) {
       const dow=new Date(Date.parse(row.date)+row.planned*1000).getUTCDay();
@@ -24,6 +24,7 @@ export function calibration() {
       const group=groups.get(key);
       if(row.start%60===0) group.rounded++;
       group.values.push(value);
+      if(pair) (group.pairs??=[]).push(pair);
       group.days.add(row.date);
     }
   }
@@ -41,7 +42,7 @@ export function calibration() {
     }
     const used=new Set();
     let count=0,error=0;
-    for(const [number,link,planned,at,eta,correction,slot] of forecasts) {
+    for(const [number,link,planned,at,eta,correction,slot,direct,neutral,impact] of forecasts) {
       const key=[number,link,planned].join('/');
       const row=actual.get(key);
       if(!row || used.has(key) || ![at,eta,correction,slot].every(Number.isInteger) ||
@@ -51,22 +52,43 @@ export function calibration() {
       if(Math.abs(delta)>180) continue;
       // Apprendre le biais de la simulation avant correction, pour ne pas
       // annuler une correction efficace au prochain cycle.
-      add(residuals,row,slot,delta+correction);
+      const pair=[direct,neutral,impact].every(Number.isInteger) && direct>at ?
+        {date:row.date,actual:row.end,direct,neutral,impact}:null;
+      add(residuals,row,slot,delta+correction,pair);
       count++;
       error+=Math.abs(delta);
     }
     return {count,mae:count?Math.round(error/count):null};
   }
+  // Rejouer les mêmes arrivées avec des pondérations bornées. Garder les
+  // réglages par défaut si le gain moyen est inférieur à une seconde.
+  function weights(pairs) {
+    if(!pairs || pairs.length<12 || new Set(pairs.map(p=>p.date)).size<2) return null;
+    const roads=pairs.filter(p=>Math.abs(p.impact)>=5).length>=8?[45,0,20,70]:[45];
+    let best,baseline;
+    for(const mix of [40,0,20,60]) for(const road of roads) {
+      const residual=pairs.map(({actual,direct,neutral,impact})=>
+        actual-direct-Math.round(Math.max(-60,Math.min(60,mix*(neutral+road*impact/100-direct)/100))));
+      const score=residual.reduce((n,v)=>n+Math.abs(v),0)/pairs.length;
+      const candidate={mix,road,residual,score};
+      baseline??=candidate;
+      if(!best || score<best.score) best=candidate;
+    }
+    return best.score<=baseline.score-1?best:baseline;
+  }
   function summarize(groups,origin) {
     const result={};
-    for(const [id,{days,values,rounded}] of groups) {
+    for(const [id,{days,values,rounded,pairs}] of groups) {
       if(values.length<12 || days.size<2) continue;
       const [number,slot,key]=id.split('/');
-      const middle=median(values);
+      const learned=weights(pairs);
+      const sample=learned?.residual??values;
+      const middle=median(sample);
       const adjustment=origin?Math.max(0,Math.min(150,Math.round(middle))):
         Math.max(-20,Math.min(20,Math.round(middle*.6)));
       const line=result[number]??={};
-      const entry=[adjustment,values.length,spread(values,adjustment)];
+      const entry=[adjustment,sample.length,spread(sample,adjustment)];
+      if(learned) entry.push(learned.mix,learned.road);
       if(origin) entry.push(Math.round(100*rounded/values.length));
       (line[slot]??={})[key]=entry;
     }

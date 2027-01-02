@@ -133,3 +133,27 @@ test('Worker local · journal privé, publication authentifiée, validation et d
   ws.accept();
   assert.deepEqual(await received,archive);
 });
+
+test('Apprentissage par tronçon et créneau · distinguer un ralentissement utile d’un retard déjà prévu',()=>{
+  const learner=calibration();
+  for(const date of ['2026-12-23','2026-12-24']) {
+    const rows=[],forecasts=[];
+    for(const slot of [1,2]) for(let i=0;i<7;i++) {
+      const planned=slot*20000+300*i,end=planned+150;
+      rows.push({date,number:'25',link:'1-32',planned,start:planned,end,slot});
+      // Le trafic compense précisément un trajet trop court au premier
+      // créneau, alors que le bulletin brut suffit au second.
+      const direct=slot===1?end-21:end;
+      const neutral=slot===1?direct:end+80;
+      forecasts.push(['25','1-32',planned,planned+10,direct,0,slot,direct,neutral,50]);
+    }
+    learner.day(rows,forecasts,[]);
+    if(date==='2026-12-23') assert.deepEqual(learner.result().errors,{});
+  }
+  const learned=learner.result();
+  assert.deepEqual(learned.errors[25][1]['1-32'],[0,14,0,60,70]);
+  assert.equal(learned.errors[25][2]['1-32'][3],0);
+  assert.ok(validArchive({...archive,...learned},lines,'2027-01-31'));
+  learned.errors[25][2]['1-32'][4]=120;
+  assert.ok(!validArchive({...archive,...learned},lines,'2027-01-31'));
+});

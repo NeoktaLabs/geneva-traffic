@@ -839,3 +839,77 @@ test('Sélecteur mobile · recherche, favoris persistants, modes et proximité',
   assert.ok(nearby>0 && nearby<await count());
   assert.deepEqual(errors,[]);
 });
+
+test('Mon trajet · correspondances, interruption sans simulation, reprise et rappel unique',async t=>{
+  const page=await browser.newPage({viewport:{width:320,height:700},isMobile:true,hasTouch:true});
+  t.after(()=>page.close());
+  page.setDefaultTimeout(5000);
+  const errors=[];
+  page.on('pageerror',e=>errors.push(e.message));
+  await page.addInitScript(()=>{
+    window.buzz=0;
+    Object.defineProperty(navigator,'vibrate',{value:()=>{window.buzz++}});
+  });
+  const start=Date.parse('2026-12-24T10:34:20Z');
+  const key='.ojp-92-22-I.1.TA.230.j27/2026-12-24';
+  await page.clock.setFixedTime(new Date(start));
+  let socket;
+  const update=async(seconds,changes={},alerts=[])=>{
+    const at=start+seconds*1000;
+    await page.clock.setFixedTime(new Date(at));
+    const packet={source:'gtfs-rt',at,checked:694+(20+seconds)/60,originReported:true,
+      changes:[2,...Array(31).fill(1)],...changes};
+    socket.send(JSON.stringify({version:'20261219',at,snapshot:true,trips:{[key]:packet},alerts}));
+  };
+  await page.routeWebSocket('wss://carte.test/api/live',ws=>{socket=ws;update(0)});
+  await page.route('**/*',route=>{
+    const url=new URL(route.request().url());
+    if(url.host!=='carte.test' || url.pathname.startsWith('/api/')) return route.abort();
+    return route.fulfill({path:'dist'+(url.pathname==='/'?'/index.html':url.pathname)});
+  });
+  await page.goto('https://carte.test/?ligne=22');
+  await page.tap('#fit');
+  await page.tap('.marker');
+  await page.selectOption('#rideStop','2');
+  assert.equal(await page.innerText('#rideLabel'),'Nations');
+  assert.equal(await page.innerText('#rideRemaining'),'2 arrêts restants');
+  assert.equal(await page.getAttribute('#followVehicle','aria-pressed'),'true');
+  await page.waitForSelector('.station.upcoming',{state:'attached'});
+  await page.waitForSelector('.station.ride-goal',{state:'attached'});
+  await page.check('#rideBell');
+  await page.tap('#rideTransfers summary');
+  await page.waitForSelector('.ride-transfer');
+  assert.ok(await page.locator('#details').evaluate(e=>e.scrollWidth<=e.clientWidth));
+  await update(10,{changes:[null,...Array(31).fill(1)]});
+  await page.waitForSelector('#rideStatus:text("Actualisation")');
+  assert.equal(await page.locator('.marker').count(),0);
+  assert.equal(await page.isVisible('#details'),true);
+  assert.equal(await page.isVisible('#tracking'),false);
+  assert.equal(await page.evaluate(()=>window.buzz),0);
+  await update(25);
+  await page.waitForSelector('.marker.selected:visible');
+  assert.equal(await page.inputValue('#rideStop'),'2');
+  assert.equal(await page.getAttribute('#followVehicle','aria-pressed'),'true');
+  assert.ok(await page.locator('#rideProgress').evaluate(p=>p.value>0 && p.value<1));
+  await update(45);
+  await page.waitForSelector('#rideAlert:text("Nations")');
+  assert.equal(await page.evaluate(()=>window.buzz),1);
+  await update(52);
+  await page.waitForTimeout(180);
+  assert.equal(await page.evaluate(()=>window.buzz),1);
+  await page.selectOption('#rideStop','3');
+  await page.check('#rideBell');
+  await update(57,{},[{type:'skipped',key,number:'22',index:3,stop:'Genève, Appia/CICR',
+    destination:'Rondeau',start:692,until:start+120000}]);
+  await page.waitForSelector('#message:text("plus desservi")');
+  assert.equal(await page.inputValue('#rideStop'),'');
+  assert.equal(await page.locator('#rideStop option[value="3"]').count(),0);
+  assert.equal(await page.evaluate(()=>window.buzz),1);
+  await update(64,{cancelled:true});
+  await page.waitForSelector('#rideStatus:text("Course annulée")');
+  assert.equal(await page.locator('.marker').count(),0);
+  assert.equal(await page.getAttribute('#followVehicle','aria-pressed'),'false');
+  await page.tap('#details .close');
+  assert.ok(await page.isHidden('#details'));
+  assert.deepEqual(errors,[]);
+});

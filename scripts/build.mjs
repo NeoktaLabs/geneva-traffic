@@ -31,7 +31,7 @@ function packRoute(route) {
 }
 const assets=[
   'index.html','precision.html','precision.js','precision.css','demo.html','styles.css','live.css','journeys.js','app.js','line.js','map.js','schedule.js','passages.js','realtime.js','traffic.js',
-  'history.js','motion.js','data/durations.js','data/lanes.js','stream.js','walking.js','planner.js','planner.css','data/foot.js','catalog.js','mobile.js','features.js','manifest.webmanifest','mascotte-192.png','mascotte-512.png'
+  'history.js','motion.js','data/durations.js','data/lanes.js','stream.js','walking.js','planner.js','planner.css','data/foot.js','catalog.js','mobile.js','features.js','ride.js','manifest.webmanifest','mascotte-192.png','mascotte-512.png'
 ];
 const tmp=mkdtempSync(join(root,'.build-'));
 try {

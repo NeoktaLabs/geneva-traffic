@@ -54,6 +54,9 @@ function render() {
     const row=node('div',title+' · '+count+' arrivées');
     row.className='row';
     row.append(node('b','Carte '+mean(1)+' · GTFS-RT '+mean(2)+' · Horaire '+mean(3)));
+    const gain=(totals[i+2]-totals[i+1])/count;
+    row.append(node('span',Math.abs(gain)<.05?'Erreurs moyennes équivalentes':
+      'Erreur moyenne de la carte '+(gain>0?'réduite':'augmentée')+' de '+sec(Math.round(Math.abs(gain)*10)/10)+' par rapport au GTFS-RT.'));
     $('paired').append(row);
   }
   $('worst').replaceChildren();

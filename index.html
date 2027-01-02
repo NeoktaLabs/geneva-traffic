@@ -40,6 +40,7 @@
   <script defer src="catalog.js"></script>
   <script defer src="mobile.js"></script>
   <script defer src="features.js"></script>
+  <script defer src="ride.js"></script>
   <script defer src="line.js"></script>
 </head>
 <body class="live">
@@ -99,6 +100,24 @@
       <div id="tracking" hidden>
         <button id="followVehicle" type="button" aria-pressed="false">Suivre</button>
       </div>
+      <div id="rideStatus" role="status" hidden></div>
+      <section id="ride" aria-label="Mon trajet" hidden>
+        <label class="ride-picker">
+          <span id="rideLabel">Choisir mon arrêt de descente</span>
+          <select id="rideStop" aria-label="Mon arrêt de descente"></select>
+        </label>
+        <div id="rideSummary" hidden>
+          <div class="ride-meta"><strong id="rideArrival"></strong><span id="rideRemaining"></span></div>
+          <progress id="rideProgress" aria-label="Progression du trajet" max="1"></progress>
+          <label id="rideReminder"><input id="rideBell" type="checkbox"> Me prévenir avant de descendre</label>
+          <div class="sub" id="rideHint" hidden>Garde cette fiche ouverte pour recevoir le rappel.</div>
+          <div id="rideAlert" role="alert" hidden></div>
+          <details id="rideTransfers" hidden>
+            <summary>Correspondances</summary>
+            <div id="rideConnections"></div>
+          </details>
+        </div>
+      </section>
       <div id="rows"></div>
       <div id="note" class="sub"></div>
     </section>
@@ -183,6 +202,7 @@
     <p>En vue générale, les pastilles indiquent les numéros de ligne. Touchez une pastille « × » pour séparer un groupe de véhicules. Zoomez pour voir les véhicules et leur direction.</p>
     <p>La carte place les véhicules entre deux heures de passage du flux national GTFS-RT. Ce sont des estimations. Sans prévisions récentes, le véhicule disparaît de la carte. Les horaires restent consultables aux arrêts.</p>
     <p>Touchez un véhicule pour voir ses arrêts ou le suivre. Déplacez la carte pour arrêter le suivi. Le symbole ≈ indique une heure estimée. Les prévisions à venir tiennent aussi compte du trafic disponible et des temps de parcours récents.</p>
+    <p>Choisis ton arrêt de descente pour suivre ton trajet. Le rappel s’affiche dans la fiche quand ta destination devient le prochain arrêt. Garde la carte au premier plan. Une coupure du direct peut empêcher le rappel.</p>
     <p>Les départs et trajets en ligne incluent aussi les autres lignes. Les horaires peuvent changer. Votre position reste sur votre appareil. Pour prioriser les prévisions, le serveur peut recevoir les numéros de lignes affichées ou favorites, ainsi que l’arrêt ou la course sélectionnés. La carte demande les zones affichées et transmet l’identifiant de l’arrêt ou de la course sélectionnée. La recherche de trajet utilise les deux arrêts choisis.</p>
     <p>Le guidage à pied utilise le réseau de Genève © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap et ses contributeurs</a> sous ODbL. Le calcul reste sur votre appareil. Vérifiez les accès et la signalisation sur place.</p>
     </details>
