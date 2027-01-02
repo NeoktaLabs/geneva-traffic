@@ -3,7 +3,7 @@
 function createLiveStream(version,onUpdate) {
   const trips=new Map(),boards=new Map();
   let socket=null,started=0,retryAt=0,failures=0,received=0,lastData=0;
-  let archive=null,editionMismatch=false;
+  let alerts=[],archive=null,editionMismatch=false;
   const fresh=(stamp,now)=>Number.isFinite(stamp) && stamp<=now+30000 && now-stamp<90000;
   let trafficAt=0;
   let watched='',traffic=null,model=null,lastFrame=0;
@@ -38,7 +38,15 @@ function createLiveStream(version,onUpdate) {
       nextHint=Date.now()+10000;
     } catch {failed(socket)}
   }
+  let filterLines=false,scope='',requested='';
+  function filter(numbers) {
+    scope=numbers.slice().sort().join(',');
+    if(!filterLines || scope===requested || socket?.readyState!==1) return;
+    try {socket.send('!'+scope);requested=scope} catch {failed(socket)}
+  }
   function open(now) {
+    filterLines=false;
+    requested='';
     watchLines=false;
     sent='';
     nextHint=0;
@@ -65,6 +73,8 @@ function createLiveStream(version,onUpdate) {
         }
         if(frame.version!==version) {failed(ws);return}
         // Un ancien Worker n'accepte que les identifiants d'arrêt.
+        if(frame.filterLines) filterLines=true;
+        if(frame.scope!=null && frame.scope!==requested) return;
         if(frame.watchLines) watchLines=true;
         if(frame.watchTrips && !watchTrips) {
           watchTrips=true;
@@ -94,8 +104,9 @@ function createLiveStream(version,onUpdate) {
         // disparues pendant la coupure. Les envois suivants sont partiels.
         if(frame.snapshot) {
           for(const key of trips.keys()) if(!Object.hasOwn(frame.trips,key)) trips.delete(key);
-          boards.clear();
+          if(frame.scope==null) boards.clear();
         }
+        if(Array.isArray(frame.alerts)) alerts=frame.alerts;
         lastFrame=frame.at;
         received=at;
         if(at-started>=30000) failures=0;
@@ -119,6 +130,7 @@ function createLiveStream(version,onUpdate) {
       // Un changement Wi-Fi / mobile ne désactive pas les prévisions.
       if(!enabled) {
         trips.clear();
+        alerts=[];
         boards.clear();
         editionMismatch=false;
         lastData=lastFrame=received=0;
@@ -134,10 +146,11 @@ function createLiveStream(version,onUpdate) {
     }
     if(traffic) traffic=traffic.fresh(now);
     if(model && (model.version!==version || now-model.at>=1200000)) model=null;
-    return {trips,archive,board:boards.get(id),traffic,model,lastData,editionMismatch,
+    alerts=alerts.filter(a=>a.until>now && a.until<=now+95000);
+    return {trips,archive,alerts,board:boards.get(id),traffic,model,lastData,editionMismatch,
       available:enabled && trips.size>0,
       reconnecting:enabled && lastData>0 && (!socket || received<started),
       connecting:!!socket && now-started<15000 && !lastData};
   }
-  return {tick,hint};
+  return {tick,hint,filter};
 }

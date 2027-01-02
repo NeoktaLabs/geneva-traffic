@@ -1,4 +1,4 @@
-import {trafficSnapshot} from '../.cache/shared.mjs';
+import {trafficSnapshot,reportedLeg,estimateCalls} from '../.cache/shared.mjs';
 
 // Même calcul que pour une carte nouvellement ouverte, avec le trafic activé.
 // Le journal ne contient ni identifiant de course ni donnée de visiteur.
@@ -13,28 +13,25 @@ export function projections(lines,live,archive,now,monitor=false) {
   }
   const traffic=live.traffic?trafficSnapshot(live.traffic).fresh(now):null;
   for(const line of lines) {
-    for(const run of line.day||[]) {
+    for(const run of line.current||line.day||[]) {
       const packet=live.trips[run.key];
-      if(!packet?.changes || now-packet.at>=90000) continue;
+      if(packet?.source!=='gtfs-rt' || !packet.changes || now-packet.at>=90000 || live.national?.status==='edition') continue;
       const minute=packet.checked+run.shift+(now-packet.at)/60000;
       const current=line.shared(run,packet,minute,now);
-      const pos=line.schedule.locate(current,minute,traffic,live.model,archive);
+      const pos=reportedLeg(current,minute,now);
       if(pos && coverage.has(run.serviceDate)) {
         const origin=run.direction+'-'+run.pattern.ids[0].split(':')[3];
         coverage.get(run.serviceDate).push([line.route.number,origin,Math.round(run.times[0][1]*60)].join('/'));
       }
-      if(!pos?.live || pos.waiting || pos.next-1!==packet.anchor || now-packet.at>=30000) continue;
+      if(!pos || pos.waiting || now-packet.at>=30000) continue;
       const i=pos.next-1;
-      const at=Math.round((minute-run.shift)*60),eta=Math.round(pos.arrive*60);
+      const at=Math.round((minute-run.shift)*60);
+      const {eta,correction,slot}=estimateCalls({...pos,route:line.route},minute,traffic,live.model,archive,true);
       if(eta-at<10) continue;
       const rows=byDate.get(run.serviceDate)||[];
       const link=run.direction+'-'+run.pattern.links[i];
-      const sample=[line.route.number,link,Math.round(run.times[i][1]*60),at,eta,pos.profile.correction,pos.profile.slot];
-      // Même arrêt et même bulletin que la carte. Exclure les retards
-      // propagés et les réponses de secours du comparatif GTFS-RT.
-      if(packet.source==='gtfs-rt' && current.changes[i+1]?.[0]!=null)
-        sample.push(Math.round(current.times[i+1][0]*60));
-      rows.push(sample);
+      rows.push([line.route.number,link,Math.round(run.times[i][1]*60),at,eta,correction,slot,
+        Math.round(current.times[i+1][0]*60)]);
       byDate.set(run.serviceDate,rows);
     }
   }
@@ -78,9 +75,7 @@ export function validArchive(data,lines,today) {
     (i>0 && day<=data.dates[i-1]))) return false;
   const numbers=new Set(lines.map(l=>l.route.number));
   const dict=v=>v && typeof v==='object' && !Array.isArray(v);
-  for(const {route} of lines) {
-    if(![0,1].every(d=>Object.keys(data.stats?.[route.number]?.all||{}).some(k=>k.startsWith(d+'-')))) return false;
-  }
+  if(!lines.some(({route})=>Object.keys(data.stats?.[route.number]?.all||{}).length)) return false;
   for(const type of ['stats','origins','errors']) {
     if(!dict(data[type])) return false;
     for(const [n,line] of Object.entries(data[type])) {

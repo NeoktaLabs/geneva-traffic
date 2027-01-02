@@ -67,7 +67,7 @@ function inspect({route,schedule}) {
 }
 const rows=lines.map(inspect);
 const stamps=[...samples].sort((a,b)=>a-b).map(s=>new Date(s*1000).toISOString());
-const report={date,version,stamps,historyDates:archive.version===version?archive.dates:[],etaDate:score?.date,rows,candidates};
+const report={date,version,stamps,historyDates:archive.version===version?archive.dates:[],etaDate:score?.date,rejected:score?.rejected,rows,candidates};
 writeFileSync('.cache/quality.json',JSON.stringify(report,null,2));
 const rate=(a,b)=>a!=null && b?(100*a/b).toLocaleString('fr-CH',{maximumFractionDigits:1})+' %':'—';
 const label=r=>({ligne:r.number,courses:r.trips,tracé:rate(r.exact,r.total),raccords:r.joined,
@@ -92,7 +92,7 @@ table{border-collapse:collapse;width:100%;text-align:right;white-space:nowrap}td
 <tbody>${rows.map(r=>`<tr><td>${badge(r.number)}</td>${Object.values(label(r)).slice(1).map((v,i)=>'<td>'+escape(v)+(i===5 && r.observations?'<small>'+r.accepted+' / '+r.observations+'</small>':i===6 && r.eta?'<small>'+r.eta.count+' mesures</small>':'')+'</td>').join('')}</tr>`).join('')}</tbody></table></section>
 <p>Le tracé propre exclut les raccords, les droites et les tracés empruntés à d’autres lignes. Les proportions tiennent compte du nombre de courses. L’historique indique la part avec une durée habituelle disponible sur ${report.historyDates.length} jours archivés.</p>
 <p>GTFS-RT · ${stamps.length} bulletins locaux ${stamps.length?'du '+stamps[0].slice(0,10)+' au '+stamps.at(-1).slice(0,10):''}. Part des courses prévues en circulation reconnues par le décodeur, annulations comprises. Une course peut figurer dans plusieurs bulletins. Cet échantillon ne mesure pas la couverture actuelle.</p>
-<p>Erreur absolue moyenne des prévisions GTFS-RT par rapport aux passages observés${score?' le '+escape(score.date):''}. Un tiret indique une mesure indisponible. Les petits échantillons restent indicatifs.</p>
+<p>Erreur absolue moyenne des prévisions GTFS-RT par rapport aux passages observés${score?' le '+escape(score.date):''}. ${score?.rejected?score.rejected+' prévisions associées à des horaires incohérents ont été écartées. ':''}Un tiret indique une mesure indisponible. Les petits échantillons restent indicatifs.</p>
 <h2>Tronçons droits à vérifier</h2><ol>${gaps.map(g=>'<li>'+badge(g.number)+' '+escape(g.pair)+' · '+g.n+' passages</li>').join('')}</ol>
 ${candidates.length?`<h2>Avant d’étendre le réseau</h2><p>${candidates.length} lignes TPG supplémentaires recensées dans le GTFS. La présence d’un numéro dans le SITG reste à confirmer par sens et par variante.</p>
 <p><strong>${unmatched.length} lignes sans correspondance directe avec un numéro SITG</strong> · ${unmatched.join(', ')}</p>`:''}</html>`);

@@ -62,7 +62,7 @@ try {
     }
     const count=await page.textContent('#count');
     assert.equal(count.match(/\d+/g)?.reduce((s,n)=>s+Number(n),0),size,count);
-    assert.match(await page.textContent('#coverage'),/GTFS-RT pour 500 sur 500/);
+    assert.match(await page.textContent('#coverage'),/500 véhicules placés/);
     const visible=await page.locator('.marker:visible').count();
     const groupes=await page.locator('.marker[data-group]:visible').count();
     assert.ok(visible && (vue!=='ensemble' || groupes));

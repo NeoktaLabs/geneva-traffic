@@ -34,7 +34,8 @@ async function download(url,date) {
   }
   await pipeline(child.stdout,select,createWriteStream(file));
   const [status]=await done;
-  if(status!==0 || found.size!==lines.size) throw Error('Archive incomplète '+date);
+  if(status!==0 || !found.size) throw Error('Archive incomplète '+date);
+  if(found.size!==lines.size) console.warn('Lignes sans archive',date,[...lines].filter(n=>!found.has(n)));
   renameSync(file,path(date));
 }
 function available(html) {

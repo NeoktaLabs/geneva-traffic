@@ -1,9 +1,9 @@
 import {projections,journal,validArchive,checkReports,dashboard} from './calibration.mjs';
 import durations from '../.cache/durations.txt';
 import stops from '../.cache/stations.txt';
-import {connectCorridors,stationIndex,freshState,collect,cadence,send,broadcast} from './live.mjs';
+import {connectCorridors,stationIndex,freshState,collect,cadence,send,broadcast,scopedFrame} from './live.mjs';
 import {DurableObject} from 'cloudflare:workers';
-import catalog from '../.cache/catalog.txt';
+import catalog from '../.cache/worker-routes.txt';
 import {createTraffic,travelSlot} from '../.cache/shared.mjs';
 import {prepare,localTime,candidate,snapshot,learn,learnNational,prune,publish} from './learning.mjs';
 
@@ -12,6 +12,10 @@ export class TravelTimes extends DurableObject {
     super(ctx,env);
     this.lines=JSON.parse(catalog).map(prepare);
     connectCorridors(this.lines);
+    this.numbers=new Set(this.lines.map(l=>l.route.number));
+    this.tripNumbers=new Map();
+    for(const {route} of this.lines) for(const id of Object.keys(route.trips))
+      this.tripNumbers.set(id,route.number);
     this.version=this.lines[0].route.version;
     this.archive=JSON.parse(durations);
     this.journal=journal(ctx.storage.sql);
@@ -105,9 +109,9 @@ export class TravelTimes extends DurableObject {
       })();
     }
     try {await this.waking} catch(error) {this.waking=null;throw error}
-    this.initial??=JSON.stringify({version:this.version,watchTrips:true,watchLines:true,snapshot:true,
+    this.initial??=JSON.stringify({version:this.version,watchTrips:true,watchLines:true,filterLines:true,snapshot:true,
       editionMismatch:this.live.national?.status==='edition',at:this.live.at,trips:this.live.trips,
-      traffic:this.live.traffic,model:this.live.model});
+      alerts:this.live.national?.alerts,traffic:this.live.traffic,model:this.live.model});
     send(server,this.initial);
     this.sendArchives([server]);
     return new Response(null,{status:101,webSocket:client});
@@ -118,16 +122,27 @@ export class TravelTimes extends DurableObject {
     const last=ws.deserializeAttachment();
     const trip=typeof id==='string' && id.length<=128 && /^@([^/]+)\/\d{4}-\d\d-\d\d$/.exec(id);
     const hint=typeof id==='string' && id.startsWith('#');
-    const lines=hint && id.length<=80 && id.length>1?id.slice(1).split(','):[];
+    const filter=typeof id==='string' && id.startsWith('!');
+    const lines=(hint || filter) && id.length<=512 && id.length>1?id.slice(1).split(','):[];
     // Seules les courses déjà retenues par le calendrier peuvent être priorisées.
-    if(hint ? id.length>80 || lines.length>8 || lines.some(n=>!this.lines.some(l=>l.route.number===n)) :
-       trip ? !this.lines.some(line=>Object.hasOwn(line.route.trips,trip[1])) :
+    if(hint || filter ? id.length>512 || lines.length>(hint?8:this.lines.length) || lines.some(n=>!this.numbers.has(n)) :
+       trip ? !this.tripNumbers.has(trip[1]) :
        typeof id!=='string' || id.length>12 || (id && !this.stations.byId.has(id))) {
       ws.close(1008,'Arrêt ou course inconnus');return;
     }
     const count=last && now-last.start<60000 ? last.count+1 : 1;
     if(count>30) {ws.close(1008,'Trop de changements');return}
     const state={...last,start:count===1?now:last.start,count};
+    if(filter) {
+      const scope=[...new Set(lines)].sort().join(',');
+      ws.serializeAttachment({...state,scope});
+      const live=this.live??await this.ctx.storage.get('live');
+      if(live?.version===this.version) send(ws,JSON.stringify(scopedFrame({
+        version:this.version,at:live.at,trips:live.trips,snapshot:true,scope,alerts:live.national?.alerts,
+        editionMismatch:live.national?.status==='edition'
+      },scope,this.tripNumbers)));
+      return;
+    }
     if(hint) {
       ws.serializeAttachment({...state,lines:[...new Set(lines)]});
       return;
@@ -166,12 +181,12 @@ export class TravelTimes extends DurableObject {
     const publishReady=({changed,boards})=>{
       live.at=now;
       this.initial=null;
-      broadcast(this.ctx.getWebSockets(),{version:this.version,at:now,trips:changed,
-        editionMismatch:live.national?.status==='edition'},boards);
+      broadcast(this.ctx.getWebSockets(),{version:this.version,at:now,trips:changed,alerts:live.national?.alerts,
+        editionMismatch:live.national?.status==='edition'},boards,this.tripNumbers);
     };
     const {changed,boards}=await collect(this.lines,this.stations,subscriptions,live,now,fetch,publishReady,this.env.GTFS_RT_TOKEN);
     if(live.retryAt>now && live.retryAt!==limit) await storage.put('retryAt',live.retryAt);
-    const frame={version:this.version,at:now,trips:changed,editionMismatch:live.national?.status==='edition'};
+    const frame={version:this.version,at:now,trips:changed,alerts:live.national?.alerts,editionMismatch:live.national?.status==='edition'};
     const road=await storage.get('road');
     if(road && (road.at??road.timestamp)!==(live.traffic?.at??live.traffic?.timestamp) && now-road.timestamp<300000) {
       frame.traffic=live.traffic=road;
@@ -181,7 +196,7 @@ export class TravelTimes extends DurableObject {
     this.initial=null;
     await storage.put('live',live);
     // Inclure aussi les connexions acceptées pendant les requêtes réseau.
-    broadcast(this.ctx.getWebSockets(),frame,boards);
+    broadcast(this.ctx.getWebSockets(),frame,boards,this.tripNumbers);
     this.sendArchives(clients);
     this.record(live,Date.now());
   }
@@ -212,8 +227,8 @@ export class TravelTimes extends DurableObject {
     // Une carte peut s'ouvrir pendant la requête de fond. Le prochain
     // cycle ne contiendra que le delta et pourrait omettre ces courses.
     if(Object.keys(changed).length) broadcast(this.ctx.getWebSockets(),{
-      version:this.version,at:now,trips:changed,editionMismatch:live.national?.status==='edition'
-    },{});
+      version:this.version,at:now,trips:changed,alerts:live.national?.alerts,editionMismatch:live.national?.status==='edition'
+    },{},this.tripNumbers);
     if(live.national?.count && now-live.national.at<90000)
       this.record(live,Math.abs(Date.now()-now)<60000?Date.now():now);
   }

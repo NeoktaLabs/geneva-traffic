@@ -14,12 +14,38 @@ export function freshState(version) {
 function plan(lines,stations,subscriptions,state,now) {
   const {date,minutes}=localTime(lines[0].schedule,now);
   const origins=new Set(),trips=[],secondary=[],eligible=[];
+  const bucket=Math.floor(minutes/5);
   for(const line of lines) {
-    if(line.date!==date) {
+    if(line.date!==date || !line.windows) {
       line.day=line.schedule.day(date,null);
       line.date=date;
+      line.windows=new Map();
+      for(const run of line.day) {
+        for(let i=Math.floor((run.begin-30)/5);i<=Math.floor((run.finish+12)/5);i++) {
+          if(!line.windows.has(i)) line.windows.set(i,[]);
+          line.windows.get(i).push(run);
+        }
+      }
     }
-    for(const run of line.day) {
+    line.current=line.windows.get(bucket)||[];
+  }
+  // Un retard peut prolonger la course après sa fenêtre, même à la reprise
+  // d'un objet mis en veille. Parcourir seulement les prévisions en mémoire.
+  if(lines.indexDate!==date) {
+    lines.indexDate=date;
+    lines.byKey=new Map();
+    for(const line of lines) for(const run of line.day) lines.byKey.set(run.key,{line,run});
+  }
+  for(const [key,packet] of Object.entries(state.trips)) {
+    if(packet.end==null) continue;
+    const item=lines.byKey.get(key);
+    if(!item) continue;
+    const {line,run}=item;
+    if(bucket>Math.floor((run.finish+12)/5) && run.shift+packet.end>=minutes-12)
+      line.current=line.current.concat(run);
+  }
+  for(const line of lines) {
+    for(const run of line.current) {
       const {key,begin,finish}=run;
       const old=state.trips[key];
       const end=Math.max(finish,old?.end==null?finish:run.shift+old.end);
@@ -98,7 +124,14 @@ export function pack(line,run,update,old,at,checked,board) {
   }
   const originReported=national && changes[0][1]!=null;
   const origin=national?(originReported?times[0][1]:undefined):board && line.originAt(run,board.rows);
+  // Conserver un passage certain si le bulletin suivant omet cet arrêt.
+  const confirmed=national?{...(old?.source==='gtfs-rt' && at-old.at<ttl?old.confirmed:null),...update.confirmed}:null;
+  if(confirmed) for(const key of Object.keys(confirmed)) {
+    const i=Math.floor(key/2),j=key%2;
+    if(changes[i]?.[j]!=null && Math.round(times[i][j]*60)!==confirmed[key]) delete confirmed[key];
+  }
   return {at,source:update.source,checked,passed,anchor,originReported,
+    ...(confirmed && Object.keys(confirmed).length?{confirmed}:{}),
     stableArrival:stableArrival||undefined,stableDwell:stableDwell||undefined,
     origin:national?origin:origin??old?.origin,boardChecked:!national && (!!board||old?.boardChecked),
     end:times.at(-1)[0],changes:compact,since,
@@ -119,13 +152,13 @@ export function connectCorridors(lines) {
       if(length<35) continue;
       const key=[route.mode||'Bus',p.coords[i],p.coords[i+1]].join('/');
       const options=groups.get(key)||[];
-      const points=[];
+      const points=[],path=s.path;
       let j=1;
       for(let n=0;n<=12;n++) {
         const d=n*length/12;
-        while(j<s.path.length-1 && s.lengths[j]<d) j++;
+        while(j<path.length-1 && s.lengths[j]<d) j++;
         const f=(d-s.lengths[j-1])/(s.lengths[j]-s.lengths[j-1]||1);
-        const [x,y]=s.path[j-1], [u,v]=s.path[j];
+        const [x,y]=path[j-1], [u,v]=path[j];
         points.push([x+(u-x)*f,y+(v-y)*f,s.exposure?.[j]??100]);
       }
       let group=options.find(g=>Math.abs(g.length-length)<=length*.05 &&
@@ -242,7 +275,7 @@ export async function collect(lines,stations,subscriptions,state,now,request=fet
        !subscriptions.has('@'+run.key)) return false;
     if(direct?.has(run.key)) return false;
     const old=state.trips[run.key];
-    return old?.source!=='gtfs-rt' || (!old.cancelled && now-old.at>=60000);
+    return old?.source!=='gtfs-rt' || now-old.at>=ttl;
   });
   const jobs=[];
   let received=direct?[...direct.values()]:[];
@@ -305,7 +338,7 @@ export async function collect(lines,stations,subscriptions,state,now,request=fet
     }
     // Un report au terminus doit bloquer le départ même si /trip est en retard.
     if(Object.keys(boards).length) for(const line of lines) {
-      for(const run of line.day) {
+      for(const run of line.current) {
         const packet=state.trips[run.key];
         if(!packet?.changes || packet.source==='gtfs-rt') continue;
         const id=stations.byName.get(line.route.stops[run.pattern.ids[0]].name)?.id;
@@ -350,12 +383,27 @@ export function send(ws,message) {
   } catch { /* Fermeture pendant la diffusion. */ }
 }
 
-export function broadcast(clients,frame,boards) {
+// Un encodage par filtre partagé, y compris les suppressions (paquets nuls).
+export function scopedFrame(frame,scope,numbers) {
+  if(!scope || !frame.trips) return frame;
+  const wanted=new Set(scope.split(','));
+  const trips=Object.fromEntries(Object.entries(frame.trips).filter(([key])=>
+    wanted.has(numbers.get(key.slice(0,-11)))));
+  return {...frame,trips,...(frame.alerts?{alerts:frame.alerts.filter(a=>wanted.has(a.number))}:{})};
+}
+
+export function broadcast(clients,frame,boards,numbers) {
   const common=JSON.stringify(frame);
-  const messages=new Map();
+  const messages=new Map(),scopes=new Map();
   for(const ws of clients) {
-    send(ws,common);
-    const id=ws.deserializeAttachment()?.id;
+    const {id,scope}=ws.deserializeAttachment()||{};
+    if(scope && frame.trips && numbers) {
+      if(!scopes.has(scope)) {
+        if(scopes.size>=96) scopes.clear();
+        scopes.set(scope,JSON.stringify(scopedFrame(frame,scope,numbers)));
+      }
+      send(ws,scopes.get(scope));
+    } else send(ws,common);
     if(!id || !boards[id]) continue;
     if(!messages.has(id)) messages.set(id,JSON.stringify({id,board:boards[id]}));
     send(ws,messages.get(id));

@@ -174,5 +174,18 @@ test('Une carte ouverte en cours de collecte de fond reçoit les courses dès le
     });
   });
   assert.equal((await cron).outcome,'ok');
+  const filter=scope=>new Promise(resolve=>{
+    const receive=data=>{
+      const frame=JSON.parse(data);
+      if(frame.scope!==scope) return;
+      ws.off('message',receive);
+      resolve(Object.keys(frame.trips));
+    };
+    ws.on('message',receive);
+    ws.send('!'+scope);
+  });
+  const ids=await filter('22');
+  assert.ok(ids.length>0 && ids.every(id=>id.startsWith('test-22-')));
+  assert.ok((await filter('')).length>ids.length);
   assert.equal(national.calls.length,1);
 });

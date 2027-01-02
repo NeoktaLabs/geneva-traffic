@@ -20,7 +20,7 @@ for(const route of catalog) validateRoute(route,catalog[0]);
 function packRoute(route) {
   const profiles=[],indices=new Map(),trips={};
   for(const [id,{sjyid,times,...trip}] of Object.entries(route.trips)) {
-    // L'identifiant national sjyid reste dans le catalogue du Worker.
+    // Le SJYID sert uniquement à la préparation locale des mesures.
     const start=times[0][0];
     const profile=times.map(([a,d,pickup])=>[a-start,d-start,pickup]);
     const key=JSON.stringify(profile);
@@ -30,8 +30,8 @@ function packRoute(route) {
   return {...route,trips,profiles};
 }
 const assets=[
-  'index.html','precision.html','precision.js','precision.css','demo.html','styles.css','live.css','journeys.js','app.js','line.js','map.js','schedule.js','realtime.js','traffic.js',
-  'history.js','motion.js','data/durations.js','data/lanes.js','stream.js','walking.js','planner.js','planner.css','data/foot.js','catalog.js','mobile.js'
+  'index.html','precision.html','precision.js','precision.css','demo.html','styles.css','live.css','journeys.js','app.js','line.js','map.js','schedule.js','passages.js','realtime.js','traffic.js',
+  'history.js','motion.js','data/durations.js','data/lanes.js','stream.js','walking.js','planner.js','planner.css','data/foot.js','catalog.js','mobile.js','features.js','manifest.webmanifest','mascotte-192.png','mascotte-512.png'
 ];
 const tmp=mkdtempSync(join(root,'.build-'));
 try {
@@ -70,6 +70,12 @@ try {
     delete tile.paths;
   }
   writeFileSync(join(tmp,'data/geneva.js'),'const geneva='+JSON.stringify(map)+';');
+  const shell=assets.filter(n=>!n.startsWith('precision') && !['demo.html','data/foot.js','app.js'].includes(n)).concat('data/geneva.js');
+  const hash=createHash('sha256').update(read('sw.js'));
+  for(const name of shell) hash.update(name).update(readFileSync(join(tmp,name)));
+  const revision=hash.digest('hex').slice(0,16);
+  writeFileSync(join(tmp,'sw.js'),'const revision='+JSON.stringify(revision)+',shell='+
+    JSON.stringify(shell.map(n=>'/'+n))+';\n'+read('sw.js'));
   writeFileSync(join(tmp,'_headers'),['tiles','routes'].map(dir=>'/data/'+dir+'/*\n  Cache-Control: public, max-age=31536000, immutable\n').join(''));
   mkdirSync(join(root,'.cache'),{recursive:true});
   writeFileSync(join(root,'.cache/stations.txt'),JSON.stringify(map.stations.map(({id,name})=>({id,name}))));
@@ -83,8 +89,16 @@ try {
 // fonctions et les mêmes horaires, sans embarquer le fond de plan dans le code.
 const cache=join(root,'.cache');
 mkdirSync(cache,{recursive:true});
-const shared=['data/lanes.js','schedule.js','realtime.js','traffic.js','history.js','motion.js','journeys.js'].map(read).join('\n');
-writeFileSync(join(cache,'shared.mjs'),shared+'\nexport {preferPrediction,mergeNationalBoard,packetTimes,predictionSince,stableAnchor,createSchedule,createRealtime,createTraffic,createJourneys,travelSlot,fillGaps,segmentHistory,motionProfile,roadMotion,trafficSnapshot,originHistory,positionQuality};\n');
+const shared=['data/lanes.js','schedule.js','passages.js','realtime.js','traffic.js','history.js','motion.js','journeys.js'].map(read).join('\n');
+writeFileSync(join(cache,'shared.mjs'),shared+'\nexport {reportedLeg,reportedPosition,estimateCalls,pastCall,preferPrediction,mergeNationalBoard,packetTimes,predictionSince,stableAnchor,createSchedule,createRealtime,createTraffic,createJourneys,travelSlot,fillGaps,segmentHistory,motionProfile,roadMotion,trafficSnapshot,originHistory,positionQuality};\n');
 const durations=read('data/durations.js');
 writeFileSync(join(cache,'durations.txt'),durations.slice(durations.indexOf('=')+1,durations.lastIndexOf(';')));
 writeFileSync(join(cache,'catalog.txt'),JSON.stringify(catalog));
+// Éviter un tableau JS par sommet et par passage dans le Worker.
+const worker=catalog.map(route=>{
+  const packed=packRoute(route);
+  packed.profiles=packed.profiles.map(profile=>profile.flat());
+  packed.segments=packed.segments.map(({path,source})=>({source,points:path.flat()}));
+  return packed;
+});
+writeFileSync(join(cache,'worker-routes.txt'),JSON.stringify(worker));

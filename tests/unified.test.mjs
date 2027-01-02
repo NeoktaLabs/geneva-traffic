@@ -106,9 +106,9 @@ test('Bilan · mesures appariées, heures de pointe, source de secours et contr�
   report.lines['25'].paired[4]=2;
   assert.ok(!checkReports([report],archive,lines));
   p.source=undefined;p.boardChecked=true;
-  assert.equal(rows()[0].length,7);
+  assert.equal(rows(),undefined);
   p.source='gtfs-rt';p.changes[1]=null;
-  assert.equal(rows()[0].length,7);
+  assert.equal(rows(),undefined);
 });
 
 test('Worker sans visiteur · une lecture groupée par minute et apprentissage des douze lignes',async t=>{

@@ -2,7 +2,7 @@ import {existsSync,readFileSync,writeFileSync} from 'node:fs';
 import {pathToFileURL} from 'node:url';
 import {samples,seconds} from './ist.mjs';
 import {dayArchive} from './update-archive.mjs';
-import {dayStart} from '../cloud/gtfs-rt.mjs';
+import {dayStart,suspectPrediction} from '../cloud/gtfs-rt.mjs';
 import {createSchedule} from '../.cache/shared.mjs';
 
 const json=name=>JSON.parse(readFileSync(name));
@@ -60,13 +60,16 @@ export function compare(date,records,csv) {
   }
   // Une seule comparaison par arrivée, la première disponible avant le passage.
   const pairs=new Map();
+  const batch=p=>[p.day,p.trip,p.published].join('/');
+  const invalid=new Set(records.filter(p=>suspectPrediction(p.planned,p.direct,p.published)).map(batch));
   for(const p of records) {
+    if(invalid.has(batch(p))) continue;
     const id=key(p),at=actual.get(id);
     if(!at || p.at>=at || p.published>p.at || p.at-p.published>=90 ||
        ![p.previous,p.direct,p.at,p.published].every(Number.isFinite) || pairs.get(id)?.at<=p.at) continue;
     pairs.set(id,{...p,actual:at});
   }
-  return {mode:'prévisions Transport API / GTFS-RT contre REAL',date,observations:records.length,
+  return {mode:'prévisions Transport API / GTFS-RT contre REAL',date,observations:records.length,rejected:records.filter(p=>invalid.has(batch(p))).length,
     ...scores([...pairs.values()])};
 }
 

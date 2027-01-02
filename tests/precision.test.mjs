@@ -94,7 +94,7 @@ test('Précision · dédoublonnage, gros écarts, couverture partielle et opport
   report.lines['25'].missing=3;
   assert.equal(checkReports([report],archive,lines),false);
   const now=Date.parse(date+'T11:01:25Z');
-  const packet={at:now,anchor:0,changes:run.times.map(()=>1),boardChecked:true,checked:721+25/60};
+  const packet={at:now,source:'gtfs-rt',originReported:true,anchor:0,changes:run.times.map(()=>1),boardChecked:true,checked:721+25/60};
   const sample=trips=>projections([{...line,day:[run]}],{trips},archive,now,true).get(date).at(-1);
   assert.deepEqual(sample({}),['@',43285]);
   assert.deepEqual(sample({[run.key]:packet}),['@',43285,'25/'+run.direction+'-92843/43200']);

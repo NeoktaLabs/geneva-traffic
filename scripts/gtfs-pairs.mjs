@@ -3,7 +3,7 @@ import {readFileSync,appendFileSync} from 'node:fs';
 import {setTimeout as pause} from 'node:timers/promises';
 import {capture,loadIndex} from './gtfs-fetch.mjs';
 import {prepare} from '../cloud/learning.mjs';
-import {decodeFeed,matchTrip,dayStart} from '../cloud/gtfs-rt.mjs';
+import {suspectPrediction,decodeFeed,matchTrip,dayStart} from '../cloud/gtfs-rt.mjs';
 
 const lines=JSON.parse(readFileSync('.cache/catalog.txt')).map(prepare);
 const count=Number(process.argv[2]??1);
@@ -22,7 +22,7 @@ for(let n=0;n<count;n++) {
   const candidates=new Map();
   for(const u of feed.updates) {
     const m=matchTrip(u,index,feed.header);
-    if(!m.events?.length || !u.trip.original?.startsWith('85:881:') || u.stops.some(s=>s.relation)) continue;
+    if(!m.events?.length || m.events.some(e=>suspectPrediction(e.planned,e.time,feed.header.time)) || !u.trip.original?.startsWith('85:881:') || u.stops.some(s=>s.relation)) continue;
     candidates.set(m.key,candidates.has(m.key)?null:{m,u});
   }
   const rows=[];

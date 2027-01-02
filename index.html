@@ -4,6 +4,8 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#006961">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="apple-touch-icon" href="mascotte-192.png">
   <title>Geneva Transit · Carte des bus et trams</title>
   <link rel="stylesheet" href="styles.css">
   <link rel="stylesheet" href="live.css">
@@ -27,6 +29,7 @@
   <script defer src="history.js"></script>
   <script defer src="motion.js"></script>
   <script defer src="schedule.js"></script>
+  <script defer src="passages.js"></script>
   <script defer src="traffic.js"></script>
   <script defer src="realtime.js"></script>
   <script defer src="journeys.js"></script>
@@ -36,6 +39,7 @@
   <script defer src="planner.js"></script>
   <script defer src="catalog.js"></script>
   <script defer src="mobile.js"></script>
+  <script defer src="features.js"></script>
   <script defer src="line.js"></script>
 </head>
 <body class="live">
@@ -93,7 +97,6 @@
       <button class="close" aria-label="Fermer les détails">×</button>
       <div id="selection"></div>
       <div id="tracking" hidden>
-        <div><strong id="feedSource"></strong><span id="freshness"></span></div>
         <button id="followVehicle" type="button" aria-pressed="false">Suivre</button>
       </div>
       <div id="rows"></div>
@@ -121,6 +124,9 @@
     </section>
   </div>
   <div id="controls">
+    <button id="openIncidents" aria-label="Perturbations" hidden>
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 4a2.3 2.3 0 0 1 4 0l8 14a2 2 0 0 1-2 3H4a2 2 0 0 1-2-3zM12 9v4m0 4h.01"/></svg><span></span>
+    </button>
     <button id="locate" aria-label="Me localiser" title="Me localiser"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="7.5"/><path d="M12 1v3m0 16v3M1 12h3m16 0h3"/><circle cx="12" cy="12" r="2.5" fill="currentColor"/></svg></button>
     <button id="fit" aria-label="Recentrer la carte" title="Recentrer la carte"><svg viewBox="0 0 24 24"><path d="M8 3H3v5m13-5h5v5M3 16v5h5m8 0h5v-5"/></svg></button>
     <div id="zoom"><button id="plus" aria-label="Zoom avant">+</button><button id="minus" aria-label="Zoom arrière">−</button></div>
@@ -137,13 +143,19 @@
   <div id="caption"><span id="count"></span><span id="positionLabel"> · Positions estimées</span>
     <div id="roadLegend" hidden><span>Ralenti</span><span>Dense</span><time id="roadTime"></time></div>
   </div>
+  <dialog id="incidents" class="card" aria-labelledby="incidentTitle">
+    <button class="close" aria-label="Fermer les perturbations">×</button>
+    <h2 id="incidentTitle">Info trafic</h2>
+    <p class="sub" id="incidentCaption">Signalements sur les lignes affichées et retards dès 5 minutes. Touchez une alerte pour afficher sa ligne.</p>
+    <div id="incidentRows"></div>
+  </dialog>
   <dialog id="about" class="card">
     <button class="close" aria-label="Fermer les informations">×</button>
     <h2>À propos de la carte</h2>
     <p id="coverage"></p>
     <details id="lineCoverage" hidden>
       <summary>Couverture GTFS-RT par ligne</summary>
-      <p class="sub">Part des véhicules affichés avec prévisions qui utilisent le flux suisse. La moyenne reprend les relevés de cet onglet toutes les 30 secondes sur les 15 dernières minutes.</p>
+      <p class="sub">Part des courses en circulation ou prévues pour lesquelles une position est disponible. La moyenne reprend les relevés de cet onglet toutes les 30 secondes sur les 15 dernières minutes.</p>
       <div class="coverage-grid sub"><span>Ligne</span><span>Maintenant</span><span>Moyenne</span></div>
       <div id="coverageRows"></div>
     </details>
@@ -152,6 +164,15 @@
         <option value="auto">Système</option><option value="light">Jour</option><option value="dark">Nuit</option>
       </select>
     </label>
+    <label class="traffic-choice"><input type="checkbox" id="eco"> Économie de batterie</label>
+    <p class="sub">Actualisation toutes les 5 secondes, sans animation entre deux positions.</p>
+    <details>
+      <summary>Sur cet appareil</summary>
+      <p class="sub">Les favoris, les cinq derniers arrêts consultés et le cadrage manuel restent dans ce navigateur.</p>
+      <button id="clearRecent" class="action">Effacer les arrêts récents</button>
+      <button id="installApp" class="action" hidden>Installer Geneva Transit</button>
+      <p class="sub">Pour ajouter la carte à l’écran d’accueil, utilisez le menu de votre navigateur ou « Partager » sur iPhone. Hors connexion, seuls les horaires et zones déjà chargés peuvent être disponibles.</p>
+    </details>
     <p id="historyStatus" hidden></p>
     <label class="traffic-choice"><input type="checkbox" id="traffic" checked> Trafic routier</label>
     <div class="sub" id="roadStatus"></div>
@@ -160,9 +181,8 @@
     <summary>Comment lire la carte ?</summary>
     <p>Rouge clair pour les ralentissements, rouge foncé pour le trafic dense. Les routes sans couleur peuvent manquer de données. Source <a href="https://sitg.ge.ch/applications/trafic-en-temps-reel">Infomobilité, OCT et SITG</a>. Lecture chaque minute, couleurs adaptées.</p>
     <p>En vue générale, les pastilles indiquent les numéros de ligne. Touchez une pastille « × » pour séparer un groupe de véhicules. Zoomez pour voir les véhicules et leur direction.</p>
-    <p>La carte simule le trajet à partir du dernier départ probable, des temps de parcours observés et du trafic. L’effet des bouchons diminue sur les <a href="https://sitg.ge.ch/jeudonnees/otc-amenag-transport-collectif">voies réservées recensées par le SITG</a>. Il ne s’agit pas de positions GPS. Le numéro indique la ligne. La carte vérifie en priorité le véhicule sélectionné, si possible toutes les 30 secondes. Les prévisions peuvent déjà avoir environ une minute de décalage à la source. En cas de panne, les horaires restent disponibles aux arrêts. Un passage est probable si deux relevés concordent et que l’heure est passée. Entre deux relevés, le véhicule poursuit son trajet estimé, avec des arrêts brefs aux quais. Les nouvelles prévisions peuvent le recaler en avant ou en arrière. Une prévision identique à l’horaire ne confirme pas le départ. En ligne, la carte attend un horaire de passage corrigé et déjà écoulé. Un véhicule ponctuel peut donc manquer. Les départs restent consultables aux arrêts. Les flèches indiquent le sens. Les pointillés signalent un parcours approximatif.</p>
-    <p>Touchez « Suivre » pour garder le véhicule au centre. Déplacez la carte pour arrêter le suivi. Le tracé pâle montre le chemin déjà parcouru selon l’estimation. Deux prévisions GTFS-RT proches peuvent ajuster progressivement le trajet jusqu’au prochain arrêt.</p>
-    <p>Plus le halo du véhicule sélectionné est large, plus la position est incertaine. Il donne une indication qualitative. Les deux barres signalent un arrêt estimé au quai. Un pictogramme plus pâle indique une position moins sûre. La fourchette d’arrivée tient compte des écarts observés et de la fraîcheur des prévisions. Au terminus, le départ habituel donne un repère complémentaire. Présentez-vous à l’heure annoncée.</p>
+    <p>La carte place les véhicules entre deux heures de passage du flux national GTFS-RT. Ce sont des estimations. Sans prévisions récentes, le véhicule disparaît de la carte. Les horaires restent consultables aux arrêts.</p>
+    <p>Touchez un véhicule pour voir ses arrêts ou le suivre. Déplacez la carte pour arrêter le suivi. Le symbole ≈ indique une heure estimée. Les prévisions à venir tiennent aussi compte du trafic disponible et des temps de parcours récents.</p>
     <p>Les départs et trajets en ligne incluent aussi les autres lignes. Les horaires peuvent changer. Votre position reste sur votre appareil. Pour prioriser les prévisions, le serveur peut recevoir les numéros de lignes affichées ou favorites, ainsi que l’arrêt ou la course sélectionnés. La carte demande les zones affichées et transmet l’identifiant de l’arrêt ou de la course sélectionnée. La recherche de trajet utilise les deux arrêts choisis.</p>
     <p>Le guidage à pied utilise le réseau de Genève © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap et ses contributeurs</a> sous ODbL. Le calcul reste sur votre appareil. Vérifiez les accès et la signalisation sur place.</p>
     </details>

@@ -11,6 +11,7 @@
     "data": "python3 scripts/extract.py && node scripts/import.mjs && node scripts/lanes.mjs && node scripts/foot.mjs",
     "postdata": "npm run quality",
     "quality": "npm run build && node scripts/quality.mjs",
+    "test:worker": "npm run build && node --expose-gc scripts/worker-bench.mjs",
     "test:render": "npm run build && node scripts/render-bench.mjs",
     "gtfs:probe": "npm run build && node scripts/gtfs-probe.mjs",
     "gtfs:pairs": "npm run build && node scripts/gtfs-pairs.mjs",

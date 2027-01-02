@@ -5,7 +5,8 @@ function originHistory(route,run,archive) {
   const line=archive.origins?.[route.number];
   if(!line) return null;
   const key=run.direction+'-'+run.pattern.ids[0].split(':')[3];
-  const planned=route.trips[run.id]?.times[0][1]??run.times[0][1];
+  const raw=route.trips[run.id]?.times;
+  const planned=route.profiles && raw?raw[0]+route.profiles[raw[1]][1]:raw?.[0][1]??run.times[0][1];
   const slot=travelSlot(run.serviceDate,planned);
   const day=new Date(Date.parse(run.serviceDate)+planned*60000).getUTCDay();
   return line['d'+day+'-'+slot%4]?.[key]||line[slot]?.[key]||line.all?.[key]||null;
@@ -109,11 +110,8 @@ function roadMotion(route,run,m,traffic,model,archive,previous) {
     const adjustment=reliable?Math.round(Math.max(-limit,Math.min(limit,difference*.4))):0;
     const duration=Math.max(10,baseline+adjustment);
     const distance=f=>{
-      // Vitesse trapézoïdale, quatre secondes au plus à chaque extrémité.
-      const ramp=Math.min(.15,4/duration);
-      const area=1-ramp;
-      const part=f<ramp?f*f/(2*ramp):f>1-ramp?area-(1-f)**2/(2*ramp):f-ramp/2;
-      return roads?roads.distance(segment,part/area,free,duration):length*part/area;
+      const p=easedProgress(f,duration,length);
+      return curveDistance(segment,roads?roads.distance(segment,p,free,duration):length*p);
     };
     // À la réception d'une nouvelle carte du trafic, le temps déjà roulé
     // reste acquis. Repartir de la distance atteinte avec le nouveau profil.
@@ -138,7 +136,9 @@ function roadMotion(route,run,m,traffic,model,archive,previous) {
         state:{anchor,stamp,index:i,depart,distance:d,at:now,duration,free,roads}};
     }
     // Temps de montée et descente observé au quai, en secondes.
-    const dwell=base?.[2]??15;
+    // À défaut d’observations du créneau, privilégier la médiane du
+    // quai. Le créneau de pointe sert seulement de dernier recours.
+    const dwell=base?.[2]??line?.all?.[key]?.[2]??(slot===1 || slot===3?17:slot===0?12:15);
     const published=(departure-arrival)*60;
     const extra=reliable && run.stableDwell && published>0 && published<=90 ?
       Math.max(-10,Math.min(10,Math.round((published-dwell)*.4))) : 0;

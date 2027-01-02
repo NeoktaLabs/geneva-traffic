@@ -3,14 +3,40 @@ import assert from 'node:assert/strict';
 import {chromium} from 'playwright-core';
 import {pathToFileURL} from 'node:url';
 
+import {readFileSync} from 'node:fs';
+import {createSchedule} from '../.cache/shared.mjs';
+
+// Les tests de gestes et de tracés exigent aussi des bulletins explicites.
+// Zéro est une prévision valide, distincte d'un arrêt non renseigné.
+async function nationalMap(page,iso,query='') {
+  const now=Date.parse(iso),date=iso.slice(0,10);
+  const minute=(now-Date.parse(date))/60000+60;
+  const trips={};
+  const lines=JSON.parse(readFileSync('.cache/catalog.txt'));
+  for(const route of lines) for(const run of createSchedule(route).day(date,null)) {
+    if(run.begin<=minute+5 && minute<run.finish) trips[run.key]={
+      at:now,source:'gtfs-rt',checked:minute-run.shift,originReported:true,changes:run.times.map(()=>0)
+    };
+  }
+  await page.clock.setFixedTime(new Date(now));
+  await page.route('**/*',route=>{
+    const url=new URL(route.request().url());
+    if(url.host!=='carte.test' || url.pathname.startsWith('/api/')) return route.abort();
+    return route.fulfill({path:'dist'+(url.pathname==='/'?'/index.html':url.pathname)});
+  });
+  await page.routeWebSocket('wss://carte.test/api/live',ws=>
+    ws.send(JSON.stringify({at:now,version:lines[0].version,trips,snapshot:true})));
+  await page.goto('https://carte.test/'+query);
+  await page.waitForSelector('#count:text("bus")',{timeout:5000});
+}
+
 let browser;
 before(async()=>{browser=await chromium.launch({channel:'chrome',headless:true})});
 after(async()=>{await browser?.close()});
 
 test('Les tracés apparaissent uniquement à la sélection d’un véhicule ou d’un arrêt',async t=>{
-  const page=await browser.newPage({offline:true,viewport:{width:390,height:844}});
+  const page=await browser.newPage({viewport:{width:390,height:844}});
   t.after(()=>page.close());
-  await page.clock.setFixedTime(new Date('2026-12-24T08:41:20Z'));
   await page.addInitScript(()=>{
     window.strokes=new Set();
     const proto=CanvasRenderingContext2D.prototype;
@@ -25,7 +51,7 @@ test('Les tracés apparaissent uniquement à la sélection d’un véhicule ou d
       };
     }
   });
-  await page.goto(pathToFileURL('index.html').href);
+  await nationalMap(page,'2026-12-24T08:41:20Z','');
   async function lines() {
     return page.evaluate(async()=>{
       await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
@@ -40,9 +66,10 @@ test('Les tracés apparaissent uniquement à la sélection d’un véhicule ou d
   assert.deepEqual(await lines(),[]);
   await page.locator('.marker:visible').first().evaluate(b=>b.click());
   assert.deepEqual(await lines(),['5']);
-  assert.match(await page.innerText('#selection'),/Arrivée (théorique|estimée)/);
-  assert.match(await page.innerText('#selection'),/Confiance faible/);
-  assert.match(await page.innerText('.next-call'),/\d\d:\d\d – \d\d:\d\d/);
+  assert.match(await page.innerText('#selection'),/Vers/);
+  assert.doesNotMatch(await page.innerText('#details'),/Confiance|GTFS|médiane|prévisions|relevé/i);
+  assert.match(await page.innerText('.next-call'),/Prochain arrêt.*≈ \d\d:\d\d/s);
+  if(process.env.PREVIEW_DIR) await page.screenshot({path:process.env.PREVIEW_DIR+'/fiche-bus.png'});
   await page.click('#details .close');
   assert.deepEqual(await lines(),[]);
   await page.fill('#search','Le Pommier');
@@ -52,11 +79,11 @@ test('Les tracés apparaissent uniquement à la sélection d’un véhicule ou d
   assert.deepEqual(await lines(),[]);
 });
 
-test('Petit écran · départ habituel du 25, heure officielle et fourchette lisible',async t=>{
-  const page=await browser.newPage({offline:true,viewport:{width:320,height:750}});
+test('Petit écran · départ habituel du 25, heure officielle et prochain arrêt lisible',async t=>{
+  const page=await browser.newPage({viewport:{width:320,height:750}});
   t.after(()=>page.close());
-  await page.clock.setFixedTime(new Date('2026-12-24T10:59:35Z'));
-  await page.goto(pathToFileURL('index.html').href+'?ligne=25');
+  page.setDefaultTimeout(4000);
+  await nationalMap(page,'2026-12-24T10:59:35Z','?ligne=25');
   await page.fill('#search','Jardin Botanique');
   await page.press('#search','Enter');
   const row=page.locator('#rows .board-row').filter({hasText:'Vallard'}).first();
@@ -65,9 +92,8 @@ test('Petit écran · départ habituel du 25, heure officielle et fourchette lis
   await page.click('#details .close');
   await page.click('#fit');
   await page.locator('.marker:visible').first().evaluate(b=>b.click());
-  assert.equal(await page.locator('.marker.selected').getAttribute('data-confidence'),'faible');
-  assert.ok(await page.locator('.segment').evaluate(el=>el.scrollWidth<=el.clientWidth));
-  assert.ok(await page.locator('.next-call b').evaluate(el=>el.getBoundingClientRect().right<=innerWidth-16));
+  assert.ok(await page.locator('#tracking').evaluate(el=>el.scrollWidth<=el.clientWidth));
+  assert.ok(await page.locator('.next-call').evaluate(el=>el.getBoundingClientRect().right<=innerWidth-16));
 });
 
 for (const width of [1250,390,320]) {
@@ -94,23 +120,11 @@ for (const width of [1250,390,320]) {
     for (const n of ['1','5','8','10','11','12','14','15','17','18','22','25']) {
       if(width<=760) await page.click('#toggleLines');
       await page.click('#lines [data-line="'+n+'"]');
-      const buses=page.locator('.marker');
-      assert.ok(await buses.count()>0);
-      const mode=['12','14','15','17','18'].includes(n)?'tram':'bus';
-      assert.equal(await count('.marker .vehicle-glyph.'+mode),await buses.count());
-      assert.ok(await buses.evaluateAll((bs,line)=>bs.every(b=>{
-        const arrow=getComputedStyle(b.querySelector('.bearing'));
-        return b.dataset.line===line && getComputedStyle(b).borderWidth==='0px' &&
-          arrow.transform!=='none' && arrow.clipPath!=='none';
-      }),n));
+      assert.equal(await count('.marker'),0);
+      assert.match(await text('#positionLabel'),/Horaires aux arrêts/);
     }
     if(width<=760) await page.click('#toggleLines');
     await page.click('#lines [data-line="22"]');
-    await page.locator('.marker:visible').first().click();
-    assert.match(await text('#selection'),/Bus 22/);
-    assert.match(await text('#selection .segment'),/estimé/);
-    assert.ok(await count('#rows .board-row')>0);
-    await page.click('#details .close');
     await page.fill('#search','bouchet');
     await page.locator('#suggestions button').first().click();
     assert.equal(await text('#selection h2'),'Bouchet');
@@ -155,14 +169,13 @@ for (const width of [1250,390,320]) {
 }
 
 test('Ligne 22 en lien direct, deux sens et zoom à deux doigts',async t=>{
-  const page=await browser.newPage({offline:true,viewport:{width:390,height:844},isMobile:true,hasTouch:true,
+  const page=await browser.newPage({viewport:{width:390,height:844},isMobile:true,hasTouch:true,
     permissions:['geolocation'],geolocation:{latitude:46.2164,longitude:6.11808}});
   t.after(()=>page.close());
   page.setDefaultTimeout(4000);
-  await page.clock.setFixedTime(new Date('2026-12-24T09:38:20Z'));
-  await page.goto(pathToFileURL('index.html').href+'?ligne=22');
+  await nationalMap(page,'2026-12-24T09:38:20Z','?ligne=22');
   await page.waitForSelector('#me');
-  for(const dir of [0,1]) assert.equal(await page.locator('.marker[data-direction="'+dir+'"]').count(),3);
+
   const point=()=>page.locator('#me').evaluate(el=>[parseFloat(el.style.left),parseFloat(el.style.top)]);
   const [x,y]=await point();
   assert.ok(Math.abs(x-195)<2 && y>450 && y<550);
@@ -180,6 +193,9 @@ test('Ligne 22 en lien direct, deux sens et zoom à deux doigts',async t=>{
   assert.ok(await page.isHidden('#details'));
   await page.tap('#locate');
   assert.deepEqual(await point(),[x,y]);
+  await page.tap('#fit');
+  await page.waitForSelector('.marker:visible');
+  for(const dir of [0,1]) assert.equal(await page.locator('.marker[data-direction="'+dir+'"]').count(),3);
 });
 
 test('Prévisions, départs du réseau et correspondances, sans transmission de la position',async t=>{
@@ -212,15 +228,9 @@ test('Prévisions, départs du réseau et correspondances, sans transmission de 
   await page.goto(pathToFileURL('index.html').href+'?ligne=10');
   await page.waitForSelector('#me');
   await page.click('#fit');
-  await page.locator('.marker[title*="Franchises à 10:29"]').click();
-  assert.match(await page.innerText('#rows'),/\+3 min/);
-  assert.equal(await page.innerText('#feedLabel'),'Prévisions');
-  await page.click('#info');
-  await page.click('#feed');
-  assert.match(await page.innerText('#note'),/théorique/);
-  await page.click('#info');
-  await page.click('#feed');
-  assert.match(await page.innerText('#rows'),/\+3 min/);
+  await page.waitForTimeout(1100);
+  assert.equal(await page.locator('.marker').count(),0);
+  assert.match(await page.innerText('#count'),/Positions indisponibles/);
   await page.fill('#search','Bouchet');
   await page.press('#search','Enter');
   await page.waitForSelector('#rows :text("Vailly")');
@@ -284,7 +294,7 @@ test('Jardin Botanique · le tableau retarde le 22 malgré une course encore à 
   await page.goto(pathToFileURL('index.html').href+'?ligne=22');
   const early=page.locator('.marker[title*="Sécheron, gare"]');
   assert.equal(await early.count(),0);
-  await page.waitForFunction(()=>document.getElementById('coverage').textContent.includes('en attente'));
+  await page.waitForFunction(()=>document.getElementById('coverage').textContent.includes('Aucune position'));
   await page.fill('#search','Jardin Botanique');
   await page.press('#search','Enter');
   await page.waitForSelector('#rows :text("11:34")');
@@ -376,7 +386,7 @@ test('Carte en ligne · durée habituelle du 22 et arrêt de la consultation en 
   await page.routeWebSocket('wss://carte.test/api/live',ws=>{
     requests++;
     const model={at:now,version:'20261219',slot:2,stats:{22:{'0-19':{all:[86,9]}}}};
-    const packet={at:now,checked:694.33,passed:-1,boardChecked:true,changes:[2,1,...Array(30).fill(1)]};
+    const packet={at:now,source:'gtfs-rt',originReported:true,checked:694.33,passed:-1,boardChecked:true,changes:[2,1,...Array(30).fill(1)]};
     ws.send(JSON.stringify({at:now,watchTrips:true,version:model.version,model,trips:{'.ojp-92-22-I.1.TA.230.j27/2026-12-24':packet}}));
     update=(at,anchor,delay=1)=>ws.send(JSON.stringify({at,version:model.version,
       traffic:{timestamp:at,flow:{10510:80},flowAt:{10510:at-60000},roads:[]},
@@ -404,33 +414,23 @@ test('Carte en ligne · durée habituelle du 22 et arrêt de la consultation en 
   await page.click('#fit');
   await page.click('.marker[title*="Sécheron, gare"]');
   assert.equal(await Promise.race([selected,page.waitForTimeout(2000)]),'@.ojp-92-22-I.1.TA.230.j27/2026-12-24');
-  assert.doesNotMatch(await page.innerText('#selection'),/Position en pause|Dernier départ probable/);
-  assert.match(await page.innerText('#selection'),/1 min 26 s sur 9 prévisions/);
-  assert.match(await page.innerText('#selection'),/Durée médiane · \d+ s sur \d+ passages/);
   assert.equal(await page.innerText('.marker .vehicle-number'),'22');
+  await page.click('.past-calls summary');
+  assert.match(await page.innerText('.past-calls'),/Jardin Botanique\s*≈ 11:34:00/);
   await update(now,0);
-  await page.waitForSelector('#selection .leg-progress');
-  assert.match(await page.innerText('#selection'),/Dernier départ probable · Jardin Botanique à 11:34/);
-  assert.match(await page.innerText('#selection'),/Passage non confirmé par les TPG/);
-  assert.match(await page.innerText('#selection'),/Confiance faible/);
-  assert.match(await page.innerText('#selection'),/Écart avec la prévision du réseau/);
-  assert.match(await page.innerText('#freshness'),/Relevé il y a 0 s/);
-  assert.match(await page.innerText('#selection'),/Arrivée probable/);
-  assert.match(await page.innerText('#selection .next-call'),/Sécheron, gare\s*11:35 – 11:38/);
-  assert.match(await page.innerText('#selection'),/Voie bus/);
-  assert.match(await page.innerText('#selection'),/Trafic fluide/);
+  await page.waitForFunction(()=>document.querySelector('#roadStatus').textContent.includes('1 tronçon'));
+  assert.match(await page.innerText('.next-call'),/Sécheron, gare.*≈ 11:3\d/s);
+  assert.doesNotMatch(await page.innerText('#details'),/GTFS|Confiance|médiane|trafic|relevé|écart/i);
   assert.match(await page.textContent('#roadStatus'),/1 tronçon.*fluide/);
-  assert.match(await page.innerText('#rows'),/Prévisions du réseau/);
   assert.ok(tiles.length>0 && tiles.length<58);
   assert.equal(new Set(tiles).size,tiles.length);
   await page.click('#followVehicle');
   assert.equal(await page.getAttribute('#followVehicle','aria-pressed'),'true');
-  assert.equal(await page.locator('#rows .board-row:visible').count(),3);
-  assert.equal(await page.innerText('#feedSource'),'Transport API');
+  assert.ok(await page.locator('#rows>.call-row:visible').count()>3);
   await page.click('#info');
   await page.click('#lineCoverage summary');
   await page.waitForSelector('#coverageRows .badge');
-  assert.match(await page.innerText('#coverageRows'),/22\s*0 \/ 1\s*0 %/);
+  assert.match(await page.innerText('#coverageRows'),/22\s*1 \/ \d+\s*\d+ %/);
   await page.selectOption('#theme','dark');
   await page.click('#about .close');
   assert.equal(await page.locator('#map').evaluate(el=>getComputedStyle(el).colorScheme),'dark');
@@ -441,28 +441,23 @@ test('Carte en ligne · durée habituelle du 22 et arrêt de la consultation en 
     await update(boardTime,0);
     await page.waitForTimeout(100);
   }
-  await page.waitForSelector('#selection .next-call strong:text("Nations")');
-  assert.match(await page.innerText('#selection .last-call'),/Jardin Botanique/);
-  assert.doesNotMatch(await page.innerText('#selection'),/Position en pause/);
+  await page.waitForSelector('.next-call strong:text("Appia")');
+  assert.match(await page.innerText('.past-calls'),/Sécheron, gare\s*≈ 11:35:00/);
+  if(process.env.PREVIEW_DIR) await page.screenshot({path:process.env.PREVIEW_DIR+'/passages.png'});
   const box=await page.locator('.marker.selected').boundingBox();
   assert.ok(Math.abs(box.x+box.width/2-195)<2);
   assert.equal(await page.getAttribute('#followVehicle','aria-pressed'),'true');
   await page.locator('#map').press('ArrowRight');
   assert.equal(await page.getAttribute('#followVehicle','aria-pressed'),'false');
-  assert.match(await page.innerText('#selection .next-call'),/\d\d:\d\d/);
-  await update(boardTime,1);
-  await page.waitForSelector('#selection .last-call:text("Sécheron")');
-  // Départ probable plus tôt que simulé, puis révision avec une minute de retard.
-  assert.match(await page.innerText('#selection .next-call'),/Appia/);
   await update(boardTime,1,2);
-  await page.waitForSelector('#selection .last-call:text("11:36")');
-  assert.match(await page.innerText('#selection .next-call'),/Nations/);
+  await page.waitForSelector('.past-calls .call-row:has-text("Sécheron") b:text("11:36")');
+  assert.match(await page.innerText('.next-call'),/Nations/);
   await page.fill('#search','Jardin Botanique');
   await page.press('#search','Enter');
   await page.waitForSelector('#rows :text("+2 min")');
   assert.match(await page.innerText('#rows'),/Quai U/);
   await page.clock.setFixedTime(new Date(boardTime+91000));
-  await page.waitForFunction(()=>document.getElementById('positionLabel').innerText.includes('théoriques'));
+  await page.waitForFunction(()=>document.getElementById('positionLabel').innerText.includes('Horaires aux arrêts'));
   assert.doesNotMatch(await page.innerText('#rows'),/\+2 min/);
   assert.equal(await page.locator('.marker').count(),0);
   await page.click('#info');
@@ -634,11 +629,10 @@ test('Arrêt du 22 · le GTFS-RT donne les secondes et le tableau complémentair
 });
 
 test('Carte mobile · pastilles, zoom, filtres et glissement de la fiche sans perte du focus',async t=>{
-  const page=await browser.newPage({offline:true,viewport:{width:390,height:844},isMobile:true,hasTouch:true});
+  const page=await browser.newPage({viewport:{width:390,height:844},isMobile:true,hasTouch:true});
   t.after(()=>page.close());
   page.setDefaultTimeout(5000);
-  await page.clock.setFixedTime(new Date('2026-12-24T08:41:20Z'));
-  await page.goto(pathToFileURL('index.html').href);
+  await nationalMap(page,'2026-12-24T08:41:20Z','');
   await page.keyboard.press('Tab');
   await page.keyboard.press('Tab');
   assert.equal(await page.evaluate(()=>document.activeElement.id),'search');
@@ -685,7 +679,7 @@ test('Carte mobile · pastilles, zoom, filtres et glissement de la fiche sans pe
   assert.ok(await height()<mid/2);
   await handle.press('ArrowUp');
   assert.equal(await height(),mid);
-  const quay=page.locator('#rows button').first();
+  const quay=page.locator('#rows button:visible').first();
   await quay.focus();
   await page.waitForTimeout(1150);
   assert.ok(await quay.evaluate(b=>b===document.activeElement));
@@ -718,7 +712,8 @@ test('Chargement web · lien direct, erreur récupérable, requêtes partagées 
   assert.deepEqual(requested,['22']);
   await page.click('#info');
   await page.click('#feed');
-  await page.waitForSelector('.marker[data-line="22"]');
+  await page.waitForSelector('#count:text("Horaires seuls")');
+  assert.equal(await page.locator('.marker').count(),0);
   async function choose(number) {
     await page.click('#toggleLines');
     await page.click('#lines [data-line="'+number+'"]');
@@ -728,7 +723,8 @@ test('Chargement web · lien direct, erreur récupérable, requêtes partagées 
   await choose('8');
   await page.waitForSelector('#count:text("Horaires indisponibles")');
   await choose('8');
-  await page.waitForSelector('.marker[data-line="8"]');
+  await page.waitForSelector('#count:text("Horaires seuls")');
+  assert.equal(await page.locator('.marker').count(),0);
   resume();
   await page.fill('#search','Le Pommier');
   await page.press('#search','Enter');
@@ -737,9 +733,8 @@ test('Chargement web · lien direct, erreur récupérable, requêtes partagées 
   assert.ok(await page.isVisible('#details'));
   assert.equal(await page.getAttribute('#lines [aria-pressed=true]','data-line'),'8');
   await choose('all');
-  await page.waitForSelector('#count:text("trams")');
-  // Le mode théorique du site affiche aussi les premiers tronçons sans relevé.
-  assert.equal(await page.locator('#count').innerText(),'43 bus · 58 trams');
+  await page.waitForSelector('#count:text("Horaires seuls")');
+  assert.equal(await page.locator('.marker').count(),0);
   assert.equal(new Set(requested).size,12);
   assert.equal(requested.length,13);
   assert.deepEqual(errors,[]);
@@ -759,8 +754,8 @@ test('Mobile · le trafic démarre seul et un changement de réseau conserve la 
       timestamp:start-120000,roads:[{points:[[0,0],[50,50]],level:2,ratio:2}]
     }}));
   });
-  const send=(socket,at)=>socket.send(JSON.stringify({version:'20261219',at,snapshot:true,watchTrips:true,trips:{
-    [key]:{at,checked:694.33+(at-start)/60000,passed:0,anchor:0,boardChecked:true,changes:[2,...Array(31).fill(1)]}
+  const send=(socket,at,source='gtfs-rt')=>socket.send(JSON.stringify({version:'20261219',at,snapshot:true,watchTrips:true,trips:{
+    [key]:{at,source,confirmed:{1:41640},originReported:true,checked:694.33+(at-start)/60000,passed:0,anchor:0,boardChecked:true,changes:[2,...Array(31).fill(1)]}
   }}));
   await page.route(/^https:/,route=>{
     const url=new URL(route.request().url());
@@ -770,10 +765,14 @@ test('Mobile · le trafic démarre seul et un changement de réseau conserve la 
   await page.goto('https://carte.test/?ligne=22');
   await page.waitForFunction(()=>document.querySelector('#roadStatus').textContent.includes('1 ralentis'));
   assert.equal(await page.locator('.marker').count(),0);
+  send(connections[0],start,'transport');
+  await page.waitForSelector('#feedLabel:text("Infos limitées")');
+  assert.equal(await page.locator('.marker').count(),0);
   send(connections[0],start);
   await page.waitForSelector('.marker');
   await page.click('#fit');
   await page.click('.marker');
+  assert.equal(await page.innerText('.last-call b'),'11:34:00');
   await page.click('#followVehicle');
   await page.context().setOffline(true);
   await page.waitForSelector('#feedLabel:text("Hors ligne")');
@@ -791,15 +790,14 @@ test('Mobile · le trafic démarre seul et un changement de réseau conserve la 
 });
 
 test('Sélecteur mobile · recherche, favoris persistants, modes et proximité',async t=>{
-  const page=await browser.newPage({offline:true,viewport:{width:320,height:640},hasTouch:true,isMobile:true,
+  const page=await browser.newPage({viewport:{width:320,height:640},hasTouch:true,isMobile:true,
     permissions:['geolocation'],geolocation:{latitude:46.205,longitude:6.145,accuracy:12}});
   t.after(()=>page.close());
   page.setDefaultTimeout(5000);
   const errors=[];
   page.on('pageerror',e=>errors.push(e.message));
-  await page.clock.setFixedTime(new Date('2026-12-24T08:41:20Z'));
-  const url=pathToFileURL('index.html').href;
-  await page.goto(url);
+  const url='https://carte.test/';
+  await nationalMap(page,'2026-12-24T08:41:20Z','');
   const toggle=()=>page.tap('#toggleLines');
   const mode=n=>page.tap('[data-mode="'+n+'"]');
   const choose=n=>page.tap('#lines [data-line="'+n+'"]');
@@ -814,6 +812,8 @@ test('Sélecteur mobile · recherche, favoris persistants, modes et proximité',
   assert.deepEqual(await page.locator('#lines button:visible').allTextContents(),['Toutes','5','12']);
   assert.equal(await page.locator('#linePicker').evaluate(el=>el.scrollWidth<=el.clientWidth),true);
   await mode('tram');
+  await page.waitForSelector('#count:text("trams")');
+  assert.ok(await page.locator('.marker .vehicle-glyph.tram').count()>0);
   assert.match(await page.innerText('#count'),/^\d+ trams/);
   await toggle();
   await page.fill('#lineSearch','22');
@@ -825,6 +825,8 @@ test('Sélecteur mobile · recherche, favoris persistants, modes et proximité',
   assert.equal(await page.innerText('#toggleLines'),'22');
   await toggle();
   await mode('bus');
+  await page.waitForSelector('#count:text("bus")');
+  assert.ok(await page.locator('.marker .vehicle-glyph.bus').count()>0);
   assert.match(await page.innerText('#count'),/^\d+ bus$/);
   await toggle();
   await mode('near');
@@ -833,6 +835,7 @@ test('Sélecteur mobile · recherche, favoris persistants, modes et proximité',
   const nearby=await count();
   await toggle();
   await choose('all');
+  await page.waitForSelector('#count:text("trams")');
   assert.ok(nearby>0 && nearby<await count());
   assert.deepEqual(errors,[]);
 });

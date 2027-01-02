@@ -112,9 +112,11 @@ test('Une publication incomplète ne remplace pas une prévision suisse récente
   assert.equal(legacy,0);
   assert.equal(state.trips[run.key].at,pub*1000);
   await sample(now+62000,trips.slice(1));
+  assert.equal(legacy,0);
+  await sample(now+93000,trips.slice(1));
   assert.equal(legacy,1);
-  state.trips[run.key]={at:now+92000,changes:[]};
-  await sample(now+93000,[{...trips[0],relation:3,stops:[]}]);
+  state.trips[run.key]={at:now+123000,changes:[]};
+  await sample(now+124000,[{...trips[0],relation:3,stops:[]}]);
   assert.equal(state.trips[run.key].cancelled,true);
   assert.equal(state.trips[run.key].source,'gtfs-rt');
 });

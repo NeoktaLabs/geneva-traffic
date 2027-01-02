@@ -74,7 +74,7 @@ test('Comparaison quotidienne · un passage par course, données futures et ambi
 
 test('Simulation du Worker · correction du bon tronçon, fraîcheur et niveau de confiance',()=>{
   const now=Date.parse('2026-12-24T11:01:10Z');
-  const packet={at:now,changes:run.times.map(()=>1),anchor:0,passed:0,boardChecked:true,checked:721+10/60};
+  const packet={at:now,source:'gtfs-rt',originReported:true,changes:run.times.map(()=>1),anchor:0,passed:0,boardChecked:true,checked:721+10/60};
   const live={trips:{[run.key]:packet}};
   const key=run.direction+'-'+run.pattern.links[0];
   const adjusted={...archive,errors:{25:{[slot]:{[key]:[12,20,18]}}}};

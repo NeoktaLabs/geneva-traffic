@@ -69,25 +69,59 @@ export function feedHeader(bytes) {
   for(let tag;(tag=p.nextField());) if(tag===1) return header(p.readBytes());
   throw Error('En-tête GTFS-RT absent');
 }
+// Alertes ciblées. Garder la période d’impact et le titre français, sans
+// charger les traductions ou les liens fournis par les opérateurs dans le DOM.
+function alertData(bytes) {
+  const alert={targets:[],periods:[],impact:[]};
+  fields(bytes,(tag,p)=>{
+    if(tag===1 || tag===3) {
+      const range=[0,Infinity];
+      fields(p.readBytes(),(k,v)=>{if(k===1 || k===2) range[k-1]=v.readVarint()});
+      (tag===3?alert.impact:alert.periods).push(range);
+    }
+    if(tag===5) {
+      const target={};
+      fields(p.readBytes(),(k,v)=>{
+        if(k===2) target.route=v.readString();
+        if(k===4) target.trip=descriptor(v.readBytes());
+        if(k===5) target.stop=v.readString();
+      });
+      if(target.route || target.trip?.id || target.stop) alert.targets.push(target);
+    }
+    if(tag===7) alert.effect=p.readVarint();
+    if(tag===10) fields(p.readBytes(),(k,v)=>{
+      if(k!==1) return;
+      let text='',language='';
+      fields(v.readBytes(),(i,t)=>{
+        if(i===1) text=t.readString().trim().slice(0,180);
+        if(i===2) language=t.readString();
+      });
+      if(language.startsWith('fr') || (!language && !alert.title)) alert.title=text;
+    });
+  });
+  return alert;
+}
 export function decodeFeed(bytes,accept) {
   let info,entities=0,tripUpdates=0;
-  const updates=[];
+  const updates=[],alerts=[];
   fields(bytes,(tag,p)=>{
     if(tag===1) info=header(p.readBytes());
     if(tag!==2) return;
     entities++;
-    let deleted=false,raw;
+    let deleted=false,raw,notice;
     fields(p.readBytes(),(field,q)=>{
       if(field===2) deleted=q.readBoolean();
       if(field===3) raw=q.readBytes();
+      if(field===5) notice=q.readBytes();
     });
+    if(!deleted && notice) alerts.push(alertData(notice));
     if(deleted || !raw) return;
     tripUpdates++;
     const item=update(raw,accept);
     if(item) updates.push(item);
   });
   if(!info) throw Error('En-tête GTFS-RT absent');
-  return {header:info,entities,tripUpdates,updates};
+  return {header:info,entities,tripUpdates,updates,alerts};
 }
 
 // Un jour de service GTFS commence douze heures avant midi local.
@@ -118,7 +152,7 @@ export function matchTrip(item,index,h) {
   if(trip.relation===3 || trip.relation===7) return {key,cancelled:true};
   if(trip.relation!==0) return {reason:'variante'};
   const midnight=dayStart(trip.day);
-  const events=[];
+  const events=[],skipped=[];
   let last=-1;
   for(const value of stops) {
     const i=value.sequence!=null ? record.calls.findIndex(c=>c[0]===value.sequence) :
@@ -126,6 +160,7 @@ export function matchTrip(item,index,h) {
     if(i<=last || (value.id && record.calls[i][1]!==value.id) ||
        (value.sequence==null && record.calls.slice(i+1).some(c=>c[1]===value.id))) return {reason:'arret'};
     last=i;
+    if(value.relation===1) skipped.push(i);
     if(value.relation!==0) continue;
     for(const field of ['arrival','departure']) {
       const e=value[field];
@@ -133,10 +168,16 @@ export function matchTrip(item,index,h) {
       const planned=midnight+record.calls[i][field==='arrival'?2:3];
       const delay=e.time!=null ? e.time-planned : e.delay;
       if(!Number.isInteger(delay) || Math.abs(delay)>10800) continue;
-      events.push({index:i,field,planned,delay,time:planned+delay});
+      const time=planned+delay;
+      const confirmed=e.uncertainty===0 && time<=Math.min(h.time,item.time??h.time);
+      events.push({index:i,field,planned,delay,time,...(confirmed?{confirmed}: {})});
     }
   }
-  return {key,events,update:item,number:index.routes[record.route]};
+  return {key,events,update:item,number:index.routes[record.route],...(skipped.length?{skipped}:{})};
+}
+
+export function suspectPrediction(planned,time,published) {
+  return planned>published && time<published-300;
 }
 
 export function analyseFeed(feed,index,now,previous=0,onMatch=null) {

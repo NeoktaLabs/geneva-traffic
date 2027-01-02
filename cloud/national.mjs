@@ -1,4 +1,4 @@
-import {decodeFeed,feedHeader,matchTrip,dayStart} from './gtfs-rt.mjs';
+import {decodeFeed,feedHeader,matchTrip,dayStart,suspectPrediction} from './gtfs-rt.mjs';
 
 const endpoint='https://api.opentransportdata.swiss/la/gtfs-rt';
 export async function download(token,request=fetch,signal=AbortSignal.timeout(30000)) {
@@ -43,7 +43,12 @@ export async function download(token,request=fetch,signal=AbortSignal.timeout(30
 export function asPrediction(run,record,match) {
   if(match.update.stops.some(s=>s.relation!==0) || run.times.length!==record.calls.length) return null;
   const changes=run.times.map(()=>[null,null]);
-  for(const e of match.events) changes[e.index][e.field==='arrival'?0:1]=e.delay/60;
+  const confirmed={};
+  for(const e of match.events) {
+    const j=e.field==='arrival'?0:1;
+    changes[e.index][j]=e.delay/60;
+    if(e.confirmed) confirmed[e.index*2+j]=record.calls[e.index][2+j]+e.delay;
+  }
   // Le GTFS-RT omet les arrêts dont le retard reste identique. Reporter
   // le retard dans la projection seulement, jamais dans les observations.
   let prev=-Infinity,carry=0;
@@ -58,9 +63,33 @@ export function asPrediction(run,record,match) {
     times.push([start/60,end/60,pickup]);
     prev=end;
   }
-  return {changes,times,platforms:[],source:'gtfs-rt'};
+  return {changes,times,platforms:[],source:'gtfs-rt',...(Object.keys(confirmed).length?{confirmed}:{})};
 }
 
+
+function serviceAlerts(feed,jobs,at) {
+  const entries=new Map(),lines=new Set(jobs.map(j=>j.line));
+  for(const a of feed.alerts) {
+    const periods=a.impact.length?a.impact:a.periods;
+    const active=periods.filter(([start,end])=>start<=at/1000 && at/1000<end);
+    if(periods.length && !active.length) continue;
+    const until=Math.min(at+90000,Math.max(...active.map(([,end])=>end*1000),periods.length?0:Infinity));
+    for(const target of a.targets) for(const line of lines) {
+      const {route}=line;
+      const routeId=target.route||target.trip?.route;
+      if(routeId && !route.routes.includes(routeId)) continue;
+      if(target.trip?.id && !jobs.some(j=>j.line===line && j.run.id===target.trip.id &&
+        (!target.trip.day || j.run.serviceDate.replaceAll('-','')===target.trip.day))) continue;
+      const stop=target.stop?route.stops[target.stop]?.name:undefined;
+      if(target.stop && !stop) continue;
+      const type=({1:'suspended',4:'detour',9:'moved'})[a.effect]||'notice';
+      const item={number:route.number,type,title:a.title,stop,until};
+      entries.set(JSON.stringify(item),item);
+      if(entries.size>=200) return [...entries.values()];
+    }
+  }
+  return [...entries.values()];
+}
 
 // L'index temporaire ne contient que les courses utiles du catalogue embarqué.
 // Les 12 lignes ont une route par numéro et des séquences commençant à 1.
@@ -78,10 +107,10 @@ export function nationalUpdates(bytes,jobs,version,now,previous=0) {
     if(!minutes.has(day)) minutes.set(day,(h.time-dayStart(day))/60);
     return minutes.get(day);
   }
-  const updates=new Map(),seen=new Set(),rejected=new Map();
+  const updates=new Map(),seen=new Set(),rejected=new Map(),skips=new Map();
   for(const u of feed.updates) {
     const job=byKey.get(key(u.trip)),{run,line}=job;
-    if(seen.has(run.key)) {updates.delete(run.key);rejected.set(run.key,'duplicate');continue}
+    if(seen.has(run.key)) {updates.delete(run.key);skips.delete(run.key);rejected.set(run.key,'duplicate');continue}
     seen.add(run.key);
     const routes=line.route.routes;
     if(routes.length!==1 || line.route.version!==version) {rejected.set(run.key,'edition');continue}
@@ -91,10 +120,14 @@ export function nationalUpdates(bytes,jobs,version,now,previous=0) {
     // Un arrêt encore à venir selon l'horaire ne peut servir de repère
     // déjà franchi depuis plus de cinq minutes. Laisser le secours vérifier
     // la course entière pour éviter de propager ce retard aux arrêts omis.
-    if(m.events?.some(e=>e.planned>h.time && e.time<h.time-300)) {
+    if(m.events?.some(e=>suspectPrediction(e.planned,e.time,h.time))) {
       rejected.set(run.key,'early');
       continue;
     }
+    if(m.skipped) skips.set(run.key,m.skipped.map(i=>({
+      type:'skipped',number:line.route.number,key:run.key,index:i,stop:line.route.stops[run.pattern.ids[i]].name,
+      destination:run.headsign,start:run.begin,until:at+90000
+    })));
     const change=m.cancelled?{cancelled:true,source:'gtfs-rt'}:m.events?.length?asPrediction(run,record,m):null;
     if(change) updates.set(run.key,[job,change,at,serviceMinute(day)]);
     else rejected.set(run.key,m.reason||(!m.events?.length?'empty':
@@ -109,7 +142,8 @@ export function nationalUpdates(bytes,jobs,version,now,previous=0) {
     const reason=updates.has(run.key)?'accepted':rejected.get(run.key)||'absent';
     counts[reason]=(counts[reason]||0)+1;
   }
-  return {status:'ok',at,updates,byLine};
+  const alerts=serviceAlerts(feed,jobs,at).concat([...skips.values()].flat());
+  return {status:'ok',at,updates,byLine,alerts};
 }
 
 export async function nationalBatch(token,request,jobs,state,now) {
@@ -125,6 +159,7 @@ export async function nationalBatch(token,request,jobs,state,now) {
       meta.at=result.at;
       meta.count=result.updates.size;
       meta.byLine=result.byLine;
+      meta.alerts=result.alerts;
       return result.updates;
     }
   } catch(error) {

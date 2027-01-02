@@ -70,7 +70,7 @@ export function learnNational(line,live,state,now,roads) {
   const previous=state.previous??={};
   for(const [key,entry] of Object.entries(previous)) if(now-entry.at>150000) delete previous[key];
   const change=(p,i,j)=>Array.isArray(p.changes[i])?p.changes[i][j]:p.changes[i];
-  for(const run of line.day||[]) {
+  for(const run of line.current||line.day||[]) {
     const p=live.trips[run.key];
     if(!p || p.source!=='gtfs-rt') continue;
     if(p.cancelled) {delete previous[run.key];continue}

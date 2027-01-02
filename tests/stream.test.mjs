@@ -74,7 +74,10 @@ test('Le navigateur accepte le changement de source sans rajeunir le bulletin',(
   assert.equal(tick().trips.get('a').at,now-25000);
   advance(36000);
   receive({trips:{a:{at:now+36000}}});
-  assert.equal(tick().trips.get('a').at,now+36000);
+  assert.equal(tick().trips.get('a').at,now-25000);
+  advance(30000);
+  receive({trips:{a:{at:now+66000}}});
+  assert.equal(tick().trips.get('a').at,now+66000);
 });
 
 test('Une perte de réseau conserve les prévisions valides et leur date mais pas au-delà de 90 s',()=>{

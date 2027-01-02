@@ -36,6 +36,28 @@
   const markers=new Map();
   const map=createMap($('map'),selectStop,short,code=>chooseQuay(code),paintVehicle);
   const mobile=setupMobile($,map);
+  const library=stopLibrary(stations,el);
+  const incidents=disruptions({$,el,badge,time,short,choose:n=>selectRoute(entries.find(e=>e.number===n))});
+  installApp($);
+  const eco=$('eco');
+  eco.checked=preferences('eco',false)===true;
+  let timer;
+  function cadence() {
+    map.power(eco.checked);
+    $('genevaTransitFlat').classList.toggle('eco',eco.checked);
+    clearInterval(timer);
+    timer=setInterval(()=>{if(!document.hidden || !eco.checked) render()},eco.checked?5000:1000);
+  }
+  eco.onchange=()=>{
+    remember('eco',eco.checked);
+    cadence();
+    render();
+  };
+  $('clearRecent').onclick=()=>{
+    library.clear();
+    notice('Arrêts récents effacés.');
+    $('about').close();
+  };
   const theme=$('theme');
   try {
     const saved=localStorage.getItem('geneva-theme');
@@ -132,7 +154,10 @@
   $('map').addEventListener('manualview',()=>{
     manual=true;
     clearTimeout(zoneTimer);
-    zoneTimer=setTimeout(()=>{if(loadingRoutes) prioritize(byZone(wantedRoutes()))},160);
+    zoneTimer=setTimeout(()=>{
+      if(loadingRoutes) prioritize(byZone(wantedRoutes()));
+      if(manual && !choice && !panel.open && mode!=='near') remember('view',map.view());
+    },160);
   });
   function updatePicker() {
     const text=$('lineSearch').value.trim().toUpperCase();
@@ -159,7 +184,7 @@
     $('lineHint').hidden=!$('lineHint').textContent;
     mobile.filter(filter,labels[mode]);
   }
-  async function selectRoute(route,scope='all',remember=true) {
+  async function selectRoute(route,scope='all',save=true) {
     manual=false;
     close();
     pool.clear();
@@ -169,11 +194,15 @@
     editing=false;
     $('lineSearch').value='';
     updatePicker();
-    if(remember) persist();
+    if(save) {
+      persist();
+      remember('view',null);
+    }
     const token=++viewToken;
     const wanted=wantedRoutes();
     loadingRoutes=wanted.some(e=>!e.ready);
     map.setRoutes(visible());
+    if(token===1 && !query && map.restore(preferences('view',null))) manual=true;
     if(mode==='near' && position) map.focus(position,.2);
     render();
     if(!loadingRoutes) return;
@@ -328,102 +357,63 @@
     const bus=active.find(b=>b.run.key===key);
     if(bus) map.fit();
   }
-  function showBus(bus) {
+  function showBus(bus,roads,model) {
     const {route,run,next,waiting}=bus;
-    $('tracking').hidden=false;
-    const age=Math.max(0,Math.floor((Date.now()-run.received)/1000));
-    const unchanged=Math.floor((Date.now()-run.since)/60000);
-    $('details').style.setProperty('--line',route.color);
-    $('feedSource').textContent=run.source==='gtfs-rt'?'GTFS-RT':run.changes?'Transport API':'Horaires';
-    $('freshness').textContent=Number.isFinite(age) ?
-      'Relevé il y a '+age+' s'+(unchanged>=1?' · inchangé depuis '+unchanged+' min':'') : 'Simulation horaire';
-    $('freshness').classList.toggle('old',age>=65 || unchanged>=2);
-    heading((route.mode||'Bus')+' '+route.number,'Vers '+short(run.headsign),route.number);
-    const names=i=>short(route.stops[run.pattern.ids[i]].name);
-    $('details').classList.toggle('at-stop',waiting);
-    const range=el('div',null,'segment');
-    range.style.setProperty('--color',route.color);
-    const explanation=el('div',null,'position-notes');
-    const last=bus.live?.anchor??run.anchor;
-    const past=last>=0 && last<next && run.times[last][1]+run.shift<=minute;
-    if(past) {
-      const start=run.times[last][1]+run.shift;
-      const stamp=clock.stamp(start);
-      range.append(el('small','Dernier départ probable · '+names(last)+' à '+stamp,'last-call'));
-    } else {
-      range.append(el('small',(waiting?'Arrêt estimé':'Tronçon estimé')+' · '+names(next-1),'last-call'));
-    }
-    if(run.changes) {
-      explanation.append(el('small','Passage non confirmé par les TPG','confirmation'));
-    }
-    if(waiting && past) range.append(el('small','Arrêt estimé · '+names(next-1)));
-    if(bus.live) {
-      const length=route.segments[run.pattern.links[next-1]].lengths.at(-1);
-      const progress=el('div',null,'leg-progress');
-      progress.style.setProperty('--progress',Math.min(100,bus.live.d/length*100)+'%');
-      range.append(progress);
-    }
-    // La position et l'heure du prochain arrêt partagent la même simulation.
-    const arrival=bus.arrive+run.shift;
-    const left=Math.max(0,Math.ceil((arrival-minute)*60));
-    const eta=left<15?'imminente':left<60?'moins de 1 min':'environ '+Math.round(left/60)+' min';
-    const {level,from,to}=bus.quality;
-    const when=Math.round(arrival*6)*10;
-    const stamp=time(when/60)+(when%60?':'+String(when%60).padStart(2,'0'):'');
-    const call=el('div',null,'next-call');
-    const estimate=level==='faible'?time(from)+' – '+time(to):(run.changes?'≈ ':'')+stamp;
-    call.append(el('strong',names(next)),el('b',estimate));
-    const label=bus.prior?'Arrivée estimée':run.changes?'Arrivée probable':'Arrivée théorique';
-    const status='Confiance '+level+' · position estimée';
-    const confidence=el('small',status,'confidence');
-    confidence.dataset.level=level;
-    range.append(el('small',label+(level==='faible'?'':' · '+eta),'arrival-label'),call,confidence);
-    if(bus.profile?.adjustment) explanation.append(el('small','Trajet ajusté selon deux prévisions GTFS-RT concordantes.'));
-    if(bus.prior) explanation.append(el('small','Départ ajusté de +'+bus.prior[0]+' s selon '+bus.prior[1]+' départs observés.'));
-    if(bus.profile?.feedback) explanation.append(el('small','Estimation ajustée sur '+bus.profile.feedback[1]+' arrivées comparées.'));
-    if(bus.live) {
-      const tags=[];
-      if(bus.trafficAdjusted) tags.push('Trafic ralenti');
-      else if(bus.profile.fluid) tags.push('Trafic fluide');
-      if(bus.profile.reserved>=.1) tags.push((route.mode==='Tram'?'Site propre':'Voie bus')+' sur ≈ '+Math.round(bus.profile.reserved*100)+' %');
-      if(bus.profile.recent) tags.push('5 courses récentes');
-      else if(bus.profile.cross) tags.push('Autres lignes sur ce tronçon');
-      if(bus.profile.shift) tags.push('Départ ajusté de +'+bus.profile.shift+' s');
-      if(bus.profile.rounded) tags.push('Départs arrondis à la minute');
-      if(bus.profile.conflict) tags.push('Écart avec la prévision du réseau');
-      if(tags.length) explanation.append(el('small',tags.join(' · ')));
-    }
-    if(!bus.live && bus.profile?.base) {
-      const [seconds,count]=bus.profile.base;
-      explanation.append(el('small','Durée médiane · '+seconds+' s sur '+count+' passages'));
-    }
-    if(!bus.live && bus.profile?.recent) explanation.append(el('small','Cinq courses récentes prises en compte'));
-    if(!bus.live && bus.typical && !bus.profile?.recent) {
-      const {minutes,count,slow}=bus.typical;
-      const seconds=Math.round(minutes*60);
-      const duration=seconds<60?seconds+' s':Math.floor(seconds/60)+' min'+(seconds%60?' '+seconds%60+' s':'');
-      explanation.append(el('small',(slow?'Avec ralentissement':'Durée habituelle')+' · '+duration+' sur '+count+' prévisions'));
-    }
-    if(!bus.live && bus.profile?.fluid) explanation.append(el('small','Trafic fluide'));
-    if(!bus.live && bus.trafficAdjusted) explanation.append(el('small','Estimation ajustée au trafic routier'));
-    $('selection').append(range,explanation);
-    const signature=JSON.stringify([next,waiting,!!bus.live,run.times,run.changes,run.platforms,
-      bus.prior,run.received,run.interpolated,!!bus.profile?.base]);
+    const stop=i=>route.stops[run.pattern.ids[i]];
+    const name=i=>short(stop(i).name);
+    const arrivals=estimateCalls(bus,minute,roads,model,archive);
+    const until=arrivals[next]-(minute-run.shift)*60;
+    const eta=i=>'≈ '+time(Math.round(arrivals[i]/60)+run.shift);
+    const countdown=until<60?'< 1 min':'Dans '+Math.round(until/60)+' min';
+    const past=Array.from({length:next},(_,i)=>{
+      const call=pastCall(run,i,minute);
+      if(!call) return '—';
+      const stamp=time(call.seconds/60+run.shift)+':'+String(call.seconds%60).padStart(2,'0');
+      return (call.confirmed?'':'≈ ')+stamp;
+    });
+    const signature=JSON.stringify([next,waiting,countdown,past,arrivals.map((_,i)=>eta(i)),incidents.skips(run.key)]);
     if(choice.signature===signature) return;
     choice.signature=signature;
-    $('rows').replaceChildren();
-    $('rows').append(el('div',bus.live?'Prévisions du réseau':run.changes?'Prochains passages':'Horaires théoriques','sub'));
-    for(let i=waiting?next-1:next;i<Math.min(next+4,run.times.length);i++) {
-      const stop=route.stops[run.pattern.ids[i]],field=i<next?1:0;
-      row((field?'Départ · ':'')+short(stop.name),time(run.times[i][field]+run.shift),
-        run.changes?.[i][field],run.platforms?.[i]||stop.platform,null,
-        {stop:stations.get(stop.name),index:i,plannedMinute:route.trips[run.id].times[i][1],mode:route.mode||'Bus',number:route.number,destination:run.headsign,key:run.key});
-      if(i>=next+3) $('rows').lastElementChild.classList.add('later-call');
+    $('tracking').hidden=false;
+    $('details').style.setProperty('--line',route.color);
+    heading('Vers '+short(run.headsign),waiting?'À l’arrêt · '+name(next-1):(route.mode||'Bus')+' '+route.number,route.number);
+    const station=stations.get(stop(next).name);
+    const card=el(station?'button':'div',null,'next-call');
+    if(station) {
+      card.onclick=()=>selectStop(station);
+      card.setAttribute('aria-label','Prochain arrêt · '+name(next)+' · '+countdown+' · '+eta(next)+' · Voir les départs');
     }
-    const adjusted=run.changes?.[next-1][1] || run.changes?.[next][0];
-    $('note').textContent=bus.prior?'Départ estimé selon les archives. Les heures du tableau restent théoriques.':bus.live?
-      'Position simulée depuis le dernier départ probable. Les prévisions du réseau peuvent différer.':run.interpolated?'Heures manquantes estimées à partir des durées habituelles.':adjusted?'Prévisions reçues à '+clock.now(run.received).slice(11)+' · Position approximative.':
-      bus.profile?.base?'Position estimée avec les durées observées.':'Position estimée selon l’horaire théorique sur ce tronçon.';
+    const focused=document.activeElement;
+    const focusKey=focused?.dataset.call;
+    card.append(el('small','Prochain arrêt'),el('strong',name(next)),el('span',countdown+' · '+eta(next)));
+    $('tracking').querySelector('.next-call')?.remove();
+    $('tracking').prepend(card);
+    const rows=$('rows');
+    const expanded=rows.querySelector('details')?.open;
+    const history=el('details',null,'past-calls');
+    history.open=!!expanded;
+    const toggle=el('summary','Arrêts passés');
+    toggle.dataset.call='history';
+    const latest=el('span',null,'last-call');
+    latest.append(el('span',name(next-1)),el('b',past.at(-1)));
+    toggle.append(latest);
+    const legend='≈ Heure estimée'+(past.includes('—')?' · — Heure inconnue':'');
+    history.append(toggle,el('div',legend,'sub'));
+    function callRow(i,stamp) {
+      const station=stations.get(stop(i).name);
+      const skipped=incidents.misses(run.key,i);
+      const row=el(station && !skipped?'button':'div',null,'call-row');
+      row.dataset.call=i;
+      row.append(el('span',name(i)),el('b',skipped?'Non desservi':stamp));
+      if(station && !skipped) row.onclick=()=>selectStop(station);
+      return row;
+    }
+    for(let i=next-1;i>=0;i--) history.append(callRow(i,past[i]));
+    rows.replaceChildren(history);
+    for(let i=next+1;i<run.times.length;i++) rows.append(callRow(i,eta(i)));
+    $('note').textContent='≈ Heure estimée';
+    if(focused?.classList.contains('next-call')) card.focus({preventScroll:true});
+    else if(focusKey) rows.querySelector('[data-call="'+focusKey+'"]')?.focus({preventScroll:true});
   }
   async function refreshBoard(stop) {
     if(stream) {
@@ -454,7 +444,8 @@
         mode:r.mode||'Bus',number:r.number,key:d.run.key,index:d.index,plannedMinute:r.trips[d.run.id].times[d.index][1],destination:d.run.headsign,platform:d.run.platforms?.[d.index]||d.stop.platform,
         at:current+(d.at-minute)*60000,delay:d.run.changes?.[d.index][1]
       }))).sort((a,b)=>a.at-b.at);
-    const rows=fresh?board.filter(d=>d.at>=current-30000):local;
+    const rows=(fresh?board.filter(d=>d.at>=current-30000):local).filter(d=>
+      !incidents.misses(d.key||(d.trip?.id+'/'+d.trip?.date),d.index,stop.name));
     const departures=rows.slice(0,18).map(d=>{
       const key=d.key || (d.trip?.id && d.trip.date ? d.trip.id+'/'+d.trip.date : null);
       let platform=d.platform,usual;
@@ -499,6 +490,8 @@
     $('details').hidden=false;
     $('details').scrollTop=0;
     heading(short(stop.name),stop.name.split(', ')[0]+' · Prochains départs');
+    library.visit(stop);
+    $('selection').querySelector('.heading').append(library.star(stop));
     const actions=el('div',null,'actions');
     for(const [id,label] of [['from','Partir d’ici'],['to','Aller ici']]) {
       const button=el('button',label);
@@ -531,8 +524,7 @@
   function paintVehicle(bus) {
     const {run,route,next,bearing}=bus;
     const b=markers.get(run.key)||marker(bus);
-    bus.quality=positionQuality(bus,minute,Date.now());
-    b.dataset.confidence=bus.quality.level;
+    b.dataset.confidence=Date.now()-run.received>=65000?'faible':'moyenne';
     b.classList.toggle('selected',choice?.key===run.key);
     b.setAttribute('aria-pressed',String(choice?.key===run.key));
     b.classList.toggle('waiting',bus.waiting);
@@ -541,10 +533,9 @@
     b.heading=previous+Math.atan2(Math.sin(bearing-previous),Math.cos(bearing-previous));
     b.style.setProperty('--heading',b.heading+'rad');
     b.style.setProperty('--radius',(18+12*Math.max(0,Math.sin(bearing))**5)+'px');
-    const arrival=bus.live?' vers '+time(bus.live.arrive+run.shift)+' · Arrivée simulée':
-      ' à '+time(run.times[next][0]+run.shift)+' · '+delta(run.changes?.[next][0]);
-    b.title=bus.description=(route.mode||'Bus')+' '+route.number+' vers '+short(run.headsign)+' · '+short(route.stops[run.pattern.ids[next]].name)+arrival;
-    b.setAttribute('aria-label',b.title+' · Confiance '+bus.quality.level);
+    b.title=bus.description=(route.mode||'Bus')+' '+route.number+' vers '+short(run.headsign)+
+      ' · Prochain arrêt · '+short(route.stops[run.pattern.ids[next]].name);
+    b.setAttribute('aria-label',b.title);
     bus.button=b;
   }
   function marker(bus) {
@@ -571,18 +562,16 @@
     const section=$('lineCoverage');
     section.hidden=!sharedLive;
     if(!sharedLive) return;
-    const counts=new Map();
-    for(const {route,run} of active) {
-      if(!run.changes) continue;
-      const row=counts.get(route.number)||{direct:0,total:0};
-      row.total++;
-      if(run.source==='gtfs-rt') row.direct++;
-      counts.set(route.number,row);
-    }
+    const keys=new Set(active.map(v=>v.run.key));
     const rows=[];
-    for(const {number} of visible()) {
-      const count=counts.get(number);
-      if(!count) continue;
+    for(const {number,current} of visible()) {
+      const count={direct:0,total:0};
+      for(const run of current) {
+        if(keys.has(run.key)) count.direct++;
+        else if(run.cancelled || run.begin>minute || run.finish<=minute) continue;
+        count.total++;
+      }
+      if(!count.total) continue;
       const history=samples.get(number)||[];
       while(history.length && now-history[0].at>=900000) history.shift();
       if(!history.length || now-history.at(-1).at>=30000) history.push({at:now,...count});
@@ -591,7 +580,7 @@
       const total=history.reduce((sum,r)=>sum+r.total,0);
       rows.push([number,count.direct+' / '+count.total,Math.round(100*direct/total)+' %']);
     }
-    section.hidden=!counts.size;
+    section.hidden=!rows.length;
     const signature=JSON.stringify(rows);
     if(coverageSignature===signature) return;
     coverageSignature=signature;
@@ -667,6 +656,15 @@
     }
     const shown=visible(),shownSet=new Set(shown);
     if(online()) requireEstimate=true;
+    // Une fiche ou une correspondance peut desservir une ligne masquée.
+    if(stream) {
+      const stop=choice?.stop?.name;
+      const wanted=new Set(wantedRoutes());
+      const scope=panel.open || !$('planner').hidden || wanted.size===entries.length?[]:
+        entries.filter(e=>wanted.has(e) || (stop && e.stops.includes(stop)) ||
+          (!$('suggestions').hidden && e.stops.some(library.pinned))).map(e=>e.number);
+      stream.filter(scope);
+    }
     const roadsEnabled=enabled && (stream || navigator.onLine) && $('traffic').checked;
     const live=stream?.tick(enabled,panel.watch||choice?.stop?.id||(choice?.key?'@'+choice.key:''),navigator.onLine);
     if(live?.archive && (!archive || live.archive.dates.at(-1)>=archive.dates.at(-1))) archive=live.archive;
@@ -697,6 +695,7 @@
         'Durées habituelles disponibles sur '+count+(count===1?' tronçon':' tronçons')+' à cette heure. Elles aident à estimer les passages manquants.' :
         (model.lastSample?'Apprentissage en cours.':'En attente de la première collecte.')+' Il faut cinq prévisions comparables par tronçon.';
     }
+    incidents.read(live);
     if(choice?.stop) {
       if(live) {
         const result=mergeNationalBoard(routes,live,choice.stop.name,now);
@@ -707,20 +706,23 @@
     // Alterner la priorité entre lignes quand la limite de requêtes est atteinte.
     const first=shown.length?turn++%shown.length:0;
     const ordered=[...shown.slice(first),...shown.slice(0,first)];
-    const previous=new Map(active.filter(v=>v.live).map(v=>[v.run.key,v.live.state]));
     active=[];
     let pending=false;
     for(const r of ordered) {
       if(displayRuns(r,sharedLive?live:null,model,roads,now)) pending=true;
-      if(document.hidden || interrupted || (fallback && live.connecting)) continue;
+      if(document.hidden || !sharedLive || live.editionMismatch) continue;
       for(const run of r.current) {
-        const pos=r.schedule.locate(run,minute,roads,model,archive,previous.get(run.key));
+        const pos=reportedPosition(r,run,minute,now);
         if(pos && mode==='near' && position && choice?.key!==run.key &&
           Math.hypot(pos.xy[0]-position[0],pos.xy[1]-position[1])>1000) continue;
-        if(pos) active.push({...pos,route:r});
+        if(pos && !incidents.misses(run.key,pos.next) && !incidents.misses(run.key,pos.next-1)) active.push({...pos,route:r});
       }
     }
     if(document.hidden) return;
+    incidents.update(live,shown,minute);
+    if(!$('suggestions').hidden || !$('options').hidden) {
+      for(const summary of document.querySelectorAll('.favorite-times')) summary.refresh(live);
+    }
     prioritizeLive(now,shown);
     map.setTraffic(roads);
     $('roadLegend').hidden=!roads?.roads.length;
@@ -730,42 +732,22 @@
       !roads?'Aucune mesure récente disponible.':'Mesures de '+at+' · '+Object.keys(roads.flow).length+
         ' tronçons fluides exploitables · '+roads.roads.length+' ralentis ou denses.';
     active.sort((a,b)=>a.run.key.localeCompare(b.run.key));
-    const uncertain=shown.reduce((n,r)=>n+r.current.filter(run=>run.departureUncertain && run.begin<=minute && minute<run.finish).length,0);
-    const covered=active.filter(b=>b.run.changes).length;
-    updateCoverage(now,sharedLive);
+    const covered=active.length;
+    updateCoverage(now,sharedLive && mode!=='near');
     $('info').classList.toggle('connected',online() && covered>0);
-    $('feedLabel').textContent=!navigator.onLine?'Hors ligne':covered?'Prévisions':pending?'Connexion…':online()?'Infos limitées':'Horaires';
-    $('coverage').textContent=enabled && requireEstimate ?
-      covered+' véhicules avec des prévisions récentes, dont '+active.filter(v=>v.live).length+' suivis depuis un départ probable.':'Affichage selon les horaires théoriques.';
-    if(uncertain) $('coverage').textContent+=' '+uncertain+(uncertain===1?' course en attente de données.':' courses en attente de données.');
-    if(live && enabled) {
-      const last=live.lastData?' Dernière prévision à '+clock.now(new Date(live.lastData)).slice(11)+'.':'';
-      if(fallback) {
-        $('feedLabel').textContent=!navigator.onLine?'Hors ligne':live.connecting?'Connexion…':'Horaires';
-        $('coverage').textContent=live.connecting?'Chargement des prévisions…':'Horaires théoriques. Prévisions indisponibles.'+last;
-      } else $('coverage').textContent+=last;
-    }
+    $('feedLabel').textContent=!navigator.onLine?'Hors ligne':!enabled?'Horaires':
+      live?.reconnecting && covered?'Reconnexion…':covered?'Prévisions':
+      interrupted?'Direct interrompu':live?.connecting || pending?'Connexion…':'Infos limitées';
+    $('coverage').textContent=covered?
+      covered+(covered===1?' véhicule placé':' véhicules placés')+' à partir des prévisions GTFS-RT.':
+      'Aucune position disponible. Les horaires restent consultables aux arrêts.';
+    if(live?.reconnecting && covered) $('coverage').textContent+=' La carte utilise les dernières prévisions encore valides.';
+    if(online() && live?.editionMismatch) $('coverage').textContent+=' Les horaires et le flux national sont de versions différentes.';
     const trams=active.filter(v=>v.route.mode==='Tram').length;
-    $('count').textContent=[trams<active.length||!trams?(active.length-trams)+' bus':'',
-      trams?trams+' tram'+(trams>1?'s':''):''].filter(Boolean).join(' · ');
-    if(live?.reconnecting && covered) {
-      $('feedLabel').textContent=navigator.onLine?'Reconnexion…':'Hors ligne';
-      $('coverage').textContent+=' La carte utilise les dernières prévisions encore valides.';
-    }
-    if(interrupted) {
-      $('feedLabel').textContent='Direct interrompu';
-      $('coverage').textContent='Positions masquées en attendant les prévisions. Les horaires restent disponibles aux arrêts.';
-    }
-    if(online() && live?.editionMismatch) $('coverage').textContent+=' Les horaires de la carte et le flux national sont de versions différentes. Le suivi est limité.';
-    else if(sharedLive && covered) {
-      const direct=active.filter(v=>v.run.source==='gtfs-rt').length;
-      $('coverage').textContent+=' Source GTFS-RT pour '+direct+' sur '+covered+' ('+Math.round(100*direct/covered)+' %).';
-    }
-    $('positionLabel').textContent=interrupted?' · Horaires théoriques aux arrêts':fallback && live.connecting?' · Connexion…':
-      fallback || !enabled?' · Horaires théoriques':' · Positions estimées';
-    if(interrupted || (fallback && live.connecting)) {
-      $('count').textContent=interrupted?'Positions indisponibles':'Chargement';
-    }
+    $('count').textContent=covered?[trams<covered?(covered-trams)+' bus':'',
+      trams?trams+' tram'+(trams>1?'s':''):''].filter(Boolean).join(' · '):
+      !enabled?'Horaires seuls':fallback && live.connecting?'Chargement':'Positions indisponibles';
+    $('positionLabel').textContent=covered?' · Positions estimées':fallback && live.connecting?' · Connexion…':' · Horaires aux arrêts';
     if(loadingRoutes) {
       $('count').textContent='Chargement des lignes…';
       $('positionLabel').textContent='';
@@ -780,7 +762,7 @@
     map.update(active,choice?.key,choice?.follow,mode==='near');
     if(choice?.key) {
       const bus=active.find(b=>b.run.key===choice.key);
-      if(bus) showBus(bus);
+      if(bus) showBus(bus,roads,model);
       else {close();notice('Position momentanément indisponible.')}
     } else if(choice?.stop) {
       showBoard(choice.stop);
@@ -815,14 +797,41 @@
     const text=input.value.trim();
     list.replaceChildren();
     list.hidden=false;
-    const matches=!text && !position ?
+    let matches=!text && !position ?
       ['gare Cornavin','Genève-Aéroport, Terminal','Genève, Bel-Air','Genève, Rive'].map(name=>journeys.search(name)[0]) :
       journeys.search(text,position).slice(0,10);
-    if(!text) list.append(el('p',position?'Arrêts à proximité':'Arrêts principaux','sub'));
+    if(!text) matches=library.sections(matches);
     if(!matches.length) list.append(el('p','Aucun arrêt trouvé. Essayez un autre nom.','sub'));
-    for(const {stop,distance} of matches) {
+    let group;
+    for(const {stop,distance,pinned,title} of matches) {
+      const section=title || (position?'Arrêts à proximité':'Arrêts principaux');
+      if(!text && group!==section) {group=section;list.append(el('p',group,'sub'))}
       const b=el('button',stop.name,'choice');
       b.type='button';
+      if(pinned) {
+        const summary=el('small','Chargement…','favorite-times');
+        b.append(summary);
+        let lastRefresh=0,previousFrame;
+        summary.refresh=live=>{
+          if(!b.isConnected || (lastRefresh && Date.now()-lastRefresh<15000 && previousFrame===live?.lastData)) return;
+          lastRefresh=Date.now();
+          previousFrame=live?.lastData;
+          const departures=routes.flatMap(r=>{
+            const runs=r.runs===r.planned && live?.available?r.planned.map(run=>
+              live.trips.has(run.key)?r.shared(run,live.trips.get(run.key),minute,lastRefresh):run):r.runs;
+            return r.schedule.departures(runs,stop.name,minute)
+              .filter(d=>!incidents.misses(d.run.key,d.index,stop.name)).slice(0,2)
+              .map(d=>({at:d.at,label:r.number+' · '+time(d.at),live:d.run.changes?.[d.index]?.[1]!=null}));
+          });
+          const next=departures.sort((a,b)=>a.at-b.at).slice(0,2);
+          const source=next.every(d=>d.live)?'Prévisions':next.every(d=>!d.live)?'Horaires':'';
+          summary.textContent=next.length?(source?source+' · ':'')+
+            next.map(d=>d.label+(!source && d.live?' prévu':'')).join(' / '):'Aucun départ disponible';
+        };
+        const missing=entries.filter(e=>!e.ready && e.stops.includes(stop.name));
+        if(missing.length) load(missing).then(()=>{if(b.isConnected) {lastRefresh=0;render()}});
+        else queueMicrotask(()=>summary.refresh());
+      }
       if(Number.isFinite(distance)) b.append(el('small',distance<1000?Math.round(distance)+' m':(distance/1000).toFixed(1)+' km'));
       b.onclick=()=>{
         if(input.id==='search') selectStop(stop);
@@ -991,7 +1000,7 @@
   document.querySelectorAll('.panel .close').forEach(b=>b.onclick=close);
   $('about').querySelector('.close').onclick=()=>$('about').close();
   document.addEventListener('keydown',e=>{
-    if(e.key==='Escape' && !$('about').open) {if(panel.open) panel.back();else close();document.activeElement.blur()}
+    if(e.key==='Escape' && !$('about').open && !$('incidents').open) {if(panel.open) panel.back();else close();document.activeElement.blur()}
   });
   document.addEventListener('pointerdown',e=>{
     if(!e.target.closest('#searchbar,#suggestions,#journey')) hideSearch();
@@ -1015,7 +1024,6 @@
   navigator.permissions?.query({name:'geolocation'}).then(permission=>{
     if(permission.state==='granted' && tracking===null) locate();
   }).catch(()=>{});
-  // L’horloge de carte avance chaque seconde. Les caches de réseau limitent
-  // les requêtes même si la page reçoit aussi des événements de visibilité.
-  setInterval(render,1000);
+  // La cadence visuelle est indépendante de la collecte mutualisée.
+  cadence();
 })();

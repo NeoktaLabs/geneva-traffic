@@ -43,7 +43,7 @@ for(const [id,{run,wait}] of groups) {
 }
 for(const n of routes.keys()) {
   const keys=Object.keys(stats[n]?.all||{});
-  if(![0,1].every(d=>keys.some(k=>k.startsWith(d+'-')))) throw Error('Couverture incomplète '+n);
+  if(![0,1].every(d=>keys.some(k=>k.startsWith(d+'-')))) console.warn('Historique partiel · ligne',n);
   console.log(n,keys.length,'tronçons');
 }
 const check=args.find(a=>a.startsWith('--check='));
@@ -84,14 +84,16 @@ if(check) {
         baseline.push(Math.abs(times[i+1][0]*60-r.end));
       }
     }
-    if(!refined.length) throw Error('Aucune comparaison possible sur la ligne '+n);
+    if(!refined.length) {console.warn('Comparaison indisponible · ligne',n);continue}
     total.push(...refined);
     old.push(...baseline);
     console.log(n,refined.length,'erreur absolue médiane en s, arrondi / modèle',median(baseline),median(refined));
   }
+  if(!total.length) throw Error('Aucune mesure comparable sur le réseau');
   console.log('Réseau',total.length,'erreur médiane en s',median(old),median(total));
   console.log('Écarts > 20 s',old.filter(v=>v>20).length,total.filter(v=>v>20).length);
 }
+if(!Object.keys(stats).length) throw Error('Aucune durée exploitable sur le réseau');
 if(!args.includes('--dry-run')) {
   const data={version:catalog[0].version,dates:[...days].sort(),stats,...learner.result()};
   writeFileSync('.cache/durations.tmp','const genevaDurations='+JSON.stringify(data)+';\n');

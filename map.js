@@ -387,6 +387,7 @@ function createMap(root, selectStop, short, selectQuay, paintVehicle) {
       }
     }
   }
+  let eco=false;
   const reduced=matchMedia('(prefers-reduced-motion: reduce)');
   let cameraMotion=null;
   function glide(node,frames,sign=1) {
@@ -419,7 +420,9 @@ function createMap(root, selectStop, short, selectQuay, paintVehicle) {
     if(!badge) offsets.push([2*w,0],[-2*w,0]);
     const groups=[];
     const colors=selected?new Set(links.map(link=>link.color)):null;
-    const ordered=highlighted?[highlighted,...vehicles.filter(v=>v!==highlighted)]:vehicles;
+    // Un ordre stable évite les échanges de place au prochain cycle réseau.
+    const ordered=vehicles.slice().sort((a,b)=>a.run.key<b.run.key?-1:a.run.key>b.run.key?1:0);
+    if(highlighted) ordered.unshift(...ordered.splice(ordered.indexOf(highlighted),1));
     for(const v of ordered) {
       const [u,t]=screen(v.xy);
       const offscreen=u<0 || t<0 || u>width || t>height;
@@ -446,7 +449,11 @@ function createMap(root, selectStop, short, selectQuay, paintVehicle) {
           continue;
         }
       }
-      const free=!muted && v!==highlighted && offsets.find(([dx,dy])=>{
+      // Si deux véhicules se croisent, décaler le second du côté droit
+      // du sens de marche. L’ancrage reste sur le tracé.
+      const dxSide=Math.round(-Math.sin(v.bearing)*w),dySide=Math.round(Math.cos(v.bearing)*h);
+      const candidates=badge?offsets:[offsets[0],[dxSide,dySide],[-dxSide,-dySide],...offsets.slice(1)];
+      const free=!muted && v!==highlighted && candidates.find(([dx,dy])=>{
         const x=u+dx,y=t+dy;
         return x>=16 && x<=width-16 && y>=14 && y<=height-26 &&
           !reserved.some(([px,py,right])=>x>px-22 && x<px+right && Math.abs(y-py)<25) &&
@@ -470,7 +477,7 @@ function createMap(root, selectStop, short, selectQuay, paintVehicle) {
         button.groupPoint=null;
         delete button.dataset.group;
         button.title=v.description;
-        button.setAttribute('aria-label',v.description+' · Confiance '+v.quality.level);
+        button.setAttribute('aria-label',v.description);
         button.setAttribute('aria-pressed',String(v===highlighted));
       }
       v.labelXY=[u+dx,t+dy];
@@ -487,7 +494,7 @@ function createMap(root, selectStop, short, selectQuay, paintVehicle) {
       if(last && (!canMove || last.cx!==cx || last.cy!==cy || last.scale!==scale ||
         last.bus.xy[0]!==v.xy[0] || last.bus.xy[1]!==v.xy[1])) {
         button.motion?.cancel();
-        if(animate && canMove && !reduced.matches && last.cx===cx && last.cy===cy && last.scale===scale) {
+        if(animate && canMove && !eco && !reduced.matches && last.cx===cx && last.cy===cy && last.scale===scale) {
           const frames=vehicleFrames(last.bus,v,scale);
           if(frames) button.motion=glide(button,frames);
         }
@@ -709,6 +716,24 @@ function createMap(root, selectStop, short, selectQuay, paintVehicle) {
   new ResizeObserver(resize).observe(root);
   matchMedia('(prefers-color-scheme: dark)').addEventListener('change',()=>{theme();draw()});
   return {setRoutes,fit,focus,showPreview,stopTracking,
+    power(value) {
+      eco=value;
+      if(eco) {
+        cameraMotion?.cancel();
+        for(const v of vehicles) v.button?.motion?.cancel();
+      }
+    },
+    restore(view) {
+      if(!Array.isArray(view) || view.length!==3 || !view.every(Number.isFinite) || !contains(view)) return false;
+      scale=clamp(view[2],minScale(),zoomLimit);
+      center(view);
+      autoCenter=false;
+      requestDraw();
+      return true;
+    },
+    view() {
+      return [...this.zone().slice(0,2),scale];
+    },
     zone() {
       if(!scale || !Number.isFinite(cx)) return [0,2050,4000,4000];
       const v=viewport();
@@ -801,7 +826,7 @@ function createMap(root, selectStop, short, selectQuay, paintVehicle) {
         if(cx!==oldX || cy!==oldY) {
           cameraMotion?.cancel();
           bus.button.motion?.cancel();
-          const frames=!reduced.matches && vehicleFrames(previous,bus,scale);
+          const frames=!eco && !reduced.matches && vehicleFrames(previous,bus,scale);
           // Déplacer le fond et compenser sur le véhicule pour le garder
           // centré sans redessiner toutes les tuiles à chaque image.
           if(frames && Math.abs((oldX-cx)*scale-frames[0].x)<.1 &&

@@ -8,12 +8,12 @@ import {createSchedule} from '../.cache/shared.mjs';
 export function localWorker(service,catalog,pages=false,bindings={}) {
   const modules={
     'cloud/worker.mjs':'esm','cloud/national.mjs':'esm','cloud/gtfs-rt.mjs':'esm','node_modules/pbf/index.js':'esm','cloud/calibration.mjs':'esm','.cache/durations.txt':'text','cloud/learning.mjs':'esm','cloud/live.mjs':'esm',
-    '.cache/stations.txt':'text','.cache/shared.mjs':'esm','.cache/catalog.txt':'text'
+    '.cache/stations.txt':'text','.cache/shared.mjs':'esm','.cache/worker-routes.txt':'text'
   };
   const workers=[{name:'local',compatibilityDate:'2026-12-17',
       modules:Object.entries(modules).map(([path,type])=>({
         type:type==='text'?'Text':'ESModule',path,
-        contents:catalog && path==='.cache/catalog.txt'?JSON.stringify(catalog):
+        contents:catalog && path==='.cache/worker-routes.txt'?JSON.stringify(catalog):
           path==='cloud/gtfs-rt.mjs'?readFileSync(path,'utf8').replace("from 'pbf'","from '../node_modules/pbf/index.js'"):
           readFileSync(path,'utf8')
       })),
