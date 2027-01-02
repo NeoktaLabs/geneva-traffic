@@ -65,7 +65,7 @@ function createRidePanel({$,el,short,time,badge,entries,routes,load,incidents,no
     const lines=entries.filter(e=>e.number!==bus.route.number && e.stops.includes(stopName));
     transfers.hidden=!lines.length;
     if(transfers.hidden || !transfers.open) return;
-    const key=[stopName,Math.floor(arrival*60),live?.lastData,loading,Math.floor(now/10000)].join('/');
+    const key=[stopName,Math.floor(arrival*60),live?.lastData,incidents.signature,loading,Math.floor(now/10000)].join('/');
     if(key===transferKey) return;
     transferKey=key;
     const results=[];
@@ -77,7 +77,7 @@ function createRidePanel({$,el,short,time,badge,entries,routes,load,incidents,no
       const seen=new Set();
       for(const {run,index,at} of route.schedule.departures(runs,stopName,arrival)) {
         if(at>arrival+30) break;
-        if(seen.has(run.headsign) || incidents.misses(run.key,index)) continue;
+        if(seen.has(run.headsign) || incidents.blocked(run.key,index,stopName)) continue;
         seen.add(run.headsign);
         results.push({number:line.number,at,destination:short(run.headsign),
           estimated:run.changes?.[index]?.[1]!=null || at!==route.trips[run.id].times[index][1]+run.shift});

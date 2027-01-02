@@ -10,7 +10,7 @@ function gpsPoint(grid,longitude,latitude) {
   });
 }
 
-function createJourneys(stations,clock,request=fetch) {
+function createJourneys(stations,clock,request=fetch,incidents) {
   const normalize=s=>s.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/[^a-z0-9]+/g,' ').trim();
   const index=stations.map(stop=>({stop,key:normalize(stop.name),label:normalize(clock.short(stop.name))}));
   function search(text,point) {
@@ -117,6 +117,8 @@ function createJourneys(stations,clock,request=fetch) {
         const pattern=trip && route.patterns[trip.pattern];
         const a=visit(route,trip,pattern,origin.name,-1,1,departure.planned,j.trip?.date);
         const b=visit(route,trip,pattern,dest.name,a,0,arrival.planned,j.trip?.date);
+        if(a>=0) step.index=a;
+        if(b>=0) step.arrivalIndex=b;
         if(a>=0 && b>a) {
           step.segments=trace(route,pattern,a,b);
           step.platform||=route.stops[pattern.ids[a]].platform;
@@ -128,6 +130,8 @@ function createJourneys(stations,clock,request=fetch) {
         }
         return {...step,mode,number,destination,key:keyOf(j),planned:departure.planned};
       });
+      // Revalider aussi les résultats issus du cache et toutes les correspondances.
+      if(incidents && !steps.every(incidents.allows)) continue;
       result.push({start:hhmm(start),end:hhmm(end),minutes:Math.ceil((end-start)/60000),steps,from,to});
     }
     return result.slice(0,3);
@@ -137,14 +141,15 @@ function createJourneys(stations,clock,request=fetch) {
     for(const route of routes) {
       let added=0;
       for(const {at,run,index} of route.schedule.departures(route.runs,from.name,minute)) {
-        if(run.cancelled) continue;
-        const dest=run.pattern.ids.findIndex((id,i)=>i>index && route.stops[id].name===to.name);
+        if(incidents?.blocked(run.key,index,from.name)) continue;
+        const dest=run.pattern.ids.findIndex((id,i)=>i>index && route.stops[id].name===to.name &&
+          !incidents?.misses(run.key,i,to.name));
         if(dest<0) continue;
         const end=run.times[dest][0]+run.shift;
         const quai=i=>run.platforms?.[i]||route.stops[run.pattern.ids[i]].platform;
         const step={from,to,mode:route.mode||'Bus',number:route.number,destination:run.headsign,key:run.key,
           start:clock.time(at),end:clock.time(end),at:Date.now()+(at-minute)*60000,
-          index,plannedMinute:route.trips?.[run.id]?.times[index][1],
+          index,arrivalIndex:dest,plannedMinute:route.trips?.[run.id]?.times[index][1],
           platform:quai(index),arrival:quai(dest),segments:trace(route,run.pattern,index,dest),
           stops:run.pattern.ids.slice(index+1,dest).map(id=>route.stops[id].xy)};
         results.push({from,to,at,start:step.start,end:step.end,minutes:Math.ceil(end-at),steps:[step]});

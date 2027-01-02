@@ -1,5 +1,5 @@
 // Résultats, détail sur la carte et guidage vers le repère de départ.
-function createTripPanel({$,el,map,clock,short,color,quayAt,notice,locate,returnStop}) {
+function createTripPanel({$,el,map,clock,short,color,quayAt,notice,locate,returnStop,incidents}) {
   const pane=$('preview'),body=$('itinerary'),walk=createWalking();
   let option=null,guide=null,position=null,accuracy=Infinity,geoError='',generation=0;
   let scroll=0,fromStop=false,lastPoint=null,proposals=null;
@@ -19,8 +19,12 @@ function createTripPanel({$,el,map,clock,short,color,quayAt,notice,locate,return
     b.type='button';b.onclick=action;return b;
   }
   function results(list,local) {
-    proposals={list,local};
+    proposals={list,local,signature:incidents.signature};
     const out=$('results');
+    if(!list.length) {
+      out.textContent='Ces trajets ne sont plus disponibles. Relancez la recherche.';
+      return;
+    }
     out.replaceChildren(el('p',local?'Horaires locaux · trajets directs':'Prochains départs · durées estimées','sub'));
     for(const trip of list) {
       const first=trip.steps.find(s=>!s.walk);
@@ -227,6 +231,7 @@ function createTripPanel({$,el,map,clock,short,color,quayAt,notice,locate,return
   $('back').onclick=back;
   const monitored=()=>guide||option?.steps.find(s=>!s.walk);
   return {results,reset,startGuide,back,
+    clearResults(){proposals=null;$('results').replaceChildren()},
     get open(){return !pane.hidden},
     get watch(){return monitored()?.from?.id},
     recenter(){if(position) map.follow(position);else locate()},
@@ -235,7 +240,28 @@ function createTripPanel({$,el,map,clock,short,color,quayAt,notice,locate,return
       if(guide) refreshWalk(!lastPoint);
     },
     revise(info) {
+      // Un avis reçu après la recherche peut aussi invalider une correspondance.
+      if(proposals && proposals.signature!==incidents.signature) {
+        const {list,local}=proposals;
+        const valid=list.filter(trip=>trip.steps.every(incidents.allows));
+        proposals.signature=incidents.signature;
+        if(valid.length!==list.length) {
+          if(option && !valid.includes(option)) {
+            reset();
+            $('planner').hidden=false;
+            notice('Trajet interrompu · course supprimée ou arrêt non desservi.');
+          }
+          results(valid,local);
+        }
+      }
+      if(pane.hidden) return;
       const step=monitored();
+      if(fromStop && step?.key && incidents.blocked(step.key,step.index,step.from.name)) {
+        reset();
+        returnStop({from:step.from});
+        notice('Ce départ n’est plus disponible.');
+        return;
+      }
       const row=info?.rows.find(d=>clock.sameDeparture(step,d));
       if(!row?.platform || row.platform===step.platform) return;
       step.platform=row.platform;

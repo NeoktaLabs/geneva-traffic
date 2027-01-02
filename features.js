@@ -52,20 +52,13 @@ function stopLibrary(stations,el) {
   return {star,visit,sections,pinned:name=>saved.has(name),clear(){recent=[];remember('recent',null)}};
 }
 
-function disruptions({$,el,badge,time,short,choose}) {
+function incidentPanel({$,el,badge,time,short,choose}) {
   const labels={cancelled:'Course supprimée',skipped:'Arrêt non desservi',suspended:'Service interrompu',
     detour:'Déviation',moved:'Arrêt déplacé',notice:'Information réseau',delay:'Retard'};
   const dialog=$('incidents'),button=$('openIncidents');
   button.onclick=()=>dialog.showModal();
   dialog.querySelector('.close').onclick=()=>dialog.close();
-  let signature='',skipped=new Map();
-  function read(live) {
-    skipped=new Map();
-    for(const a of live?.alerts||[]) if(a.type==='skipped') {
-      if(!skipped.has(a.key)) skipped.set(a.key,[]);
-      skipped.get(a.key).push(a);
-    }
-  }
+  let signature='';
   function update(live,shown,minute) {
     const numbers=new Set(shown.map(r=>r.number));
     const items=(live?.alerts||[]).filter(a=>numbers.has(a.number) && Object.hasOwn(labels,a.type));
@@ -112,10 +105,7 @@ function disruptions({$,el,badge,time,short,choose}) {
       return b;
     }));
   }
-  function misses(key,index,name) {
-    return skipped.get(key)?.some(s=>index!=null?s.index===index:s.stop===name);
-  }
-  return {read,update,misses,skips:key=>skipped.get(key)};
+  return {update};
 }
 
 function installApp($) {

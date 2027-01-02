@@ -57,21 +57,64 @@ function packetTimes(times,changes,direct) {
   });
 }
 
+function currentPrediction(packet,now) {
+  const tolerance=packet.source==='gtfs-rt'?5000:30000;
+  return Number.isFinite(packet.at) && now-packet.at<90000 && packet.at<=now+tolerance;
+}
+
+// État commun aux fiches, aux favoris et aux itinéraires. Le flux conserve
+// les messages valides pendant une coupure, même hors du filtre de la carte.
+function createDisruptions() {
+  const cancelled=new Set(),skipped=new Map();
+  let signature='';
+  function read(live,now=Date.now()) {
+    cancelled.clear();
+    skipped.clear();
+    for(const [key,p] of live?.trips||[]) {
+      if(p.cancelled && currentPrediction(p,now)) cancelled.add(key);
+    }
+    for(const a of live?.alerts||[]) {
+      if(a.type!=='skipped' || !a.key || !(a.until>now)) continue;
+      if(!skipped.has(a.key)) skipped.set(a.key,[]);
+      skipped.get(a.key).push(a);
+    }
+    // Les favoris et les correspondances sont mis en cache entre deux rendus.
+    signature=JSON.stringify([[...cancelled],[...skipped]],(k,v)=>k==='until'?undefined:v);
+  }
+  function misses(key,index,name) {
+    return skipped.get(key)?.some(s=>index!=null && s.index!=null?s.index===index:s.stop===name)??false;
+  }
+  function blocked(key,index,name) {
+    return cancelled.has(key) || misses(key,index,name);
+  }
+  function allows(step) {
+    return step.walk || !step.key || (!blocked(step.key,step.index,step.from.name) &&
+      !misses(step.key,step.arrivalIndex,step.to.name));
+  }
+  return {read,blocked,misses,allows,skips:key=>skipped.get(key),get signature(){return signature}};
+}
+
 // Le tableau complémentaire fournit les lignes hors carte et les changements
 // de quai. Ne jamais écraser une heure nationale ni ressusciter une annulation.
-function mergeNationalBoard(routes,live,name,now) {
+function mergeNationalBoard(routes,live,name,now,local=[]) {
   const extra=live.board && now-live.board.at<90000?live.board:null;
   const legacy=extra?.rows||[];
-  const covered=new Set(),rows=[];
+  // Par course, garder les passages remplacés (séquence locale, heure du
+  // tableau complémentaire). Une annulation couvre la course entière.
+  const covered=new Map(),rows=[];
   let stamp=0;
   for(const [key,p] of live.trips) {
-    if(p.source!=='gtfs-rt' || now-p.at>=90000 || p.at>now+5000) continue;
+    if(p.source!=='gtfs-rt' || !currentPrediction(p,now)) continue;
     const id=key.slice(0,-11),date=key.slice(-10);
     const route=routes.find(r=>Object.hasOwn(r.trips,id));
     if(!route) continue;
     const t=route.trips[id],ids=route.patterns[t.pattern].ids;
     if(!ids.some(s=>route.stops[s].name===name)) continue;
-    if(p.cancelled) {covered.add(key);stamp=Math.max(stamp,p.at);continue}
+    if(p.cancelled) {
+      covered.set(key,null);
+      stamp=Math.max(stamp,p.at);
+      continue;
+    }
     if(p.changes?.length!==ids.length || !Number.isFinite(p.checked)) continue;
     const changes=p.changes.map(c=>Array.isArray(c)?c:[c,c]);
     const times=packetTimes(t.times,changes,true);
@@ -81,11 +124,12 @@ function mergeNationalBoard(routes,live,name,now) {
       reported ||= changes[i].some(v=>v!=null);
       const stop=route.stops[ids[i]];
       if(stop.name!==name || !t.times[i][2] || !reported) continue;
-      covered.add(key);
+      const planned=midnight+t.times[i][1]*60000;
+      if(!covered.has(key)) covered.set(key,new Map());
+      covered.get(key).set(i,planned);
       stamp=Math.max(stamp,p.at);
       const at=midnight+Math.round(times[i][1]*60000);
       if(at<now) continue;
-      const planned=midnight+t.times[i][1]*60000;
       const match=legacy.find(d=>d.operator==='TPG' && d.trip?.id===id && d.trip.date===date && d.planned===planned);
       rows.push({key,index:i,trip:{id,date},number:route.number,operator:'TPG',mode:route.mode||'Bus',
         destination:t.headsign,at,planned,delay:(at-planned)/60000,source:p.source,
@@ -93,8 +137,18 @@ function mergeNationalBoard(routes,live,name,now) {
     }
   }
   if(!covered.size) return extra;
+  // Sans tableau complémentaire, un bulletin ne couvre pas forcément tous
+  // les départs. Ne pas réintroduire un passage avancé déjà effectué.
+  if(!extra) for(const d of local) {
+    const visits=covered.get(d.key);
+    if(visits!==null && !visits?.has(d.index)) rows.push(d);
+  }
   for(const d of legacy) {
-    if(d.operator==='TPG' && covered.has(d.trip?.id+'/'+d.trip?.date)) continue;
+    if(d.operator==='TPG' && d.trip) {
+      const visits=covered.get(d.trip.id+'/'+d.trip.date);
+      if(visits===null) continue;
+      if(visits && (!Number.isFinite(d.planned) || [...visits.values()].includes(d.planned))) continue;
+    }
     if(d.at>=now-30000) rows.push(d);
   }
   return {at:stamp,rows:rows.sort((a,b)=>a.at-b.at).slice(0,18)};
@@ -160,7 +214,7 @@ function createRealtime(route,schedule,sharedPool) {
   // Le serveur a déjà vérifié la date, la course et les arrêts. Le navigateur
   // recalcule les heures à partir des mêmes horaires, sans inventer de départ.
   function shared(run,packet,minute,now) {
-    if(!packet || now-packet.at>=90000 || packet.at>now+30000) {
+    if(!packet || !currentPrediction(packet,now)) {
       return minute>=run.begin && minute<run.finish ? {...run,departureUncertain:true} : run;
     }
     if(packet.cancelled) return {...run,cancelled:true,source:packet.source,received:packet.at};

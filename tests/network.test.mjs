@@ -3,10 +3,10 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {runInNewContext} from 'node:vm';
 
-const source=['data/geneva','data/line1','data/line5','data/line8','data/line11','data/line25','schedule','journeys']
+const source=['data/geneva','data/line1','data/line5','data/line8','data/line11','data/line25','schedule','journeys','realtime']
   .map(path=>readFileSync(path+'.js','utf8')).join('\n');
-const {geneva,routes,createSchedule,createJourneys,gpsPoint}=runInNewContext(source+
-  '\n;({geneva,routes:[line1,line5,line8,line11,line25],createSchedule,createJourneys,gpsPoint})',
+const {geneva,routes,createSchedule,createJourneys,gpsPoint,createDisruptions,mergeNationalBoard}=runInNewContext(source+
+  '\n;({geneva,routes:[line1,line5,line8,line11,line25],createSchedule,createJourneys,gpsPoint,createDisruptions,mergeNationalBoard})',
   {URLSearchParams,AbortSignal});
 const clock=createSchedule(routes[0]);
 for(const route of routes) {
@@ -53,6 +53,31 @@ test('Ligne 8 · deux départs à Rasses après minuit, avec leurs quais et trac
   assert.ok(clock.sameDeparture(step,{trip,planned}));
   assert.ok(!clock.sameDeparture(step,{trip,planned:planned-120000}));
   assert.equal(schedule.departures([{...run,cancelled:true}],from.name,208).length,0);
+});
+
+test('Rasses après minuit · distinguer un arrêt sauté et une prévision au second passage',()=>{
+  const route=routes.find(r=>r.number==='8'),schedule=createSchedule(route);
+  const run=schedule.day('2026-12-20',null).find(r=>r.key==='.ojp-92-8-I.1.TA.17.j27/2026-12-19');
+  const from={name:'Veyrier, Rasses'},to={name:'Veyrier, village'};
+  const now=Date.parse('2026-12-20T03:27:00+01:00');
+  const incidents=createDisruptions();
+  const journeys=createJourneys([],clock,()=>assert.fail(),incidents);
+  const direct=()=>journeys.direct([{...route,schedule,runs:[run]}],from,to,207);
+  const live={trips:new Map(),alerts:[{key:run.key,type:'skipped',index:22,stop:from.name,until:now+90000}]};
+  incidents.read(live,now);
+  assert.equal(direct().map(t=>t.start).join(),'03:30');
+  incidents.read(live,now+90000);
+  assert.equal(direct().map(t=>t.start).join(),'03:28,03:30');
+
+  const local=schedule.departures([run],from.name,207).map(({index,at})=>({
+    key:run.key,index,at:now+(at-207)*60000
+  }));
+  const changes=run.times.map((_,i)=>i===24?1:null);
+  live.trips.set(run.key,{at:now,source:'gtfs-rt',checked:1647,changes});
+  const times=()=>mergeNationalBoard([route],live,from.name,now,local).rows.map(d=>(d.at-now)/60000).join();
+  assert.equal(times(),'1,4');
+  live.board={at:now,rows:local.map(d=>({operator:'TPG',trip:{id:run.id,date:run.serviceDate},planned:d.at,at:d.at}))};
+  assert.equal(times(),'1,4');
 });
 
 test('Départs · une panne passagère ne bloque pas une nouvelle consultation',async()=>{

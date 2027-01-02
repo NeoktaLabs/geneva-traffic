@@ -106,6 +106,7 @@ function createLiveStream(version,onUpdate) {
           for(const key of trips.keys()) if(!Object.hasOwn(frame.trips,key)) trips.delete(key);
           if(frame.scope==null) boards.clear();
         }
+        const refreshAlerts=Array.isArray(frame.alerts) && (alerts.length || frame.alerts.length);
         if(Array.isArray(frame.alerts)) alerts=frame.alerts;
         lastFrame=frame.at;
         received=at;
@@ -119,7 +120,7 @@ function createLiveStream(version,onUpdate) {
           lastData=Math.max(lastData,packet.at);
         }
         if(frame.model) model=frame.model;
-        if(frame.snapshot || frame.model || Object.keys(frame.trips).length) redraw();
+        if(frame.snapshot || refreshAlerts || frame.model || Object.keys(frame.trips).length) redraw();
       } catch {failed(ws)}
     };
   }
